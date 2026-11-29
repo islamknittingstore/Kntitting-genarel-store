@@ -33799,6 +33799,8 @@ function stnFindOrphanedStnItems() {
   var currentNames = (DB.stnItems||[]).map(function(it){ return it.name; });
   var currentSet = {};
   currentNames.forEach(function(n){ currentSet[n] = true; });
+  // Packaging-এ সরিয়ে নেওয়া আইটেম (যেমন Record File) আর "হারানো" নয় — স্টক নাম ধরে মেলে, তাই ব্যালেন্সে আগের Stationery-ট্যাগ করা রেকর্ডও ধরা পড়ে
+  (DB.pkgItems||[]).forEach(function(it){ if (it && it.name) currentSet[it.name] = true; });
 
   var orphans = {}; // name -> {count, qty, recCount, issCount}
   (DB.receives||[]).forEach(function(r){
@@ -42524,7 +42526,8 @@ function renderNdlConsolidatedInner(mode, month, year, body, fullHistory){
 function _ndlConDetailEsc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function ndlConShowDayDetail(mode, dateStr){
   var allRcvs = ndlGetRcv ? ndlGetRcv().filter(function(r){ return (r.needleStockType||'new') === mode; }) : [];
-  var dayRcvs = allRcvs.filter(function(r){ return r.date === dateStr; });
+  // রেজিস্টারের সারি যেভাবে দিন মেলায় (অফ-ডে swap ধরে), বিবরণও ঠিক সেভাবেই মেলাবে — নইলে swap করা দিনে টোটাল দেখায় অথচ বিবরণ ফাঁকা
+  var dayRcvs = allRcvs.filter(function(r){ return (typeof nurEffectiveDisplayDate==='function' ? nurEffectiveDisplayDate(r.date) : r.date) === dateStr; });
   var nm = ndlGetMaster ? ndlGetMaster() : [];
 
   var groups = {}; // code -> {qty, slips:{}, ord}
