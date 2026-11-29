@@ -7911,7 +7911,7 @@ function ok(msg) {
             </select>
           </div>
           <div class="cf-pair ni-cell"><label>Issue Type<span class="ni-req">*</span></label>
-            <select class="form-control" id="nmi-type" style="font-weight:700;border:2px solid #bdc3c7;transition:background 0.2s,color 0.2s,border-color 0.2s;" onchange="nmiTypeColor(this)">
+            <select class="form-control" id="nmi-type" style="font-weight:700;border:2px solid #bdc3c7;transition:background 0.2s,color 0.2s,border-color 0.2s;" onchange="nmiAutoSectionByType(this.value);nmiTypeColor(this)">
               <option value="broken"  style="background:#fff3f3;color:#c0392b;font-weight:700;">🔴 Broken</option>
               <option value="afterwash" style="background:#ebf5fb;color:#1a5276;font-weight:700;">🔵 After Wash</option>
               <option value="designing" style="background:#e9f7ef;color:#1e8449;font-weight:700;">🟢 Design</option>
@@ -24889,7 +24889,7 @@ function iglSunTimesBangla(d) {
 
 // ── হিজরি (আরবি) তারিখ — বাংলা অক্ষরে, শুধু ডিসপ্লে টেক্সট ──
 // বাংলাদেশে চাঁদ দেখার কারণে সাধারণত সৌদির তুলনায় ১ দিন পরে মাস শুরু হয়; তাই ডিফল্ট -১ দিন। দরকারে নিচের সংখ্যা বদলান (0 = সৌদি হিসাব)।
-var IGL_HIJRI_DAY_OFFSET = -1;
+var IGL_HIJRI_DAY_OFFSET = 0;
 function toHijriBanglaString(d) {
   var months = ['মুহাররম','সফর','রবিউল আউয়াল','রবিউস সানি','জমাদিউল আউয়াল','জমাদিউস সানি','রজব','শা’বান','রমজান','শাওয়াল','জিলকদ','জিলহজ'];
   var bn = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
@@ -24921,7 +24921,8 @@ function toBanglaDateString(d) {
   // ফাল্গুন মাস যেই গ্রেগরিয়ান বছরে পড়ে সেটি লিপ ইয়ার কিনা তার উপর ফাল্গুনের দৈর্ঘ্য নির্ভর করে
   var falgunGYear = bYearStartGYear + 1;
   var isLeap = (falgunGYear % 4 === 0 && falgunGYear % 100 !== 0) || (falgunGYear % 400 === 0);
-  var monthLengths = [31,31,31,31,31,30,30,30,30,30, isLeap ? 30 : 29, 30];
+  // সংশোধিত পঞ্জিকা: বৈশাখ–আশ্বিন ৩১ দিন (৬ মাস), কার্তিক–মাঘ ৩০ দিন, ফাল্গুন ২৯/৩০, চৈত্র ৩০ → মোট ৩৬৫/৩৬৬
+  var monthLengths = [31,31,31,31,31,31,30,30,30,30, isLeap ? 30 : 29, 30];
 
   var monthIdx = 0, dayInMonth = 1, cum = 0;
   for (var i = 0; i < 12; i++) {
@@ -37764,6 +37765,19 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
     var typeSel=document.getElementById('nmi-type');
     if(typeSel) nmiTypeColor(typeSel);
     try{ nmiRenderLog(); }catch(e){}
+  }
+
+  // Issue Type = Flat Knit হলে Section/Category-ও Flat Knit হবে; বাকি সব টাইপে ডিফল্ট Circular।
+  // Section আসলেই বদলালে মেশিন তালিকা রিলোড হয় (সিলেক্ট করা মেশিন মুছে যায়); একই থাকলে কিছুই ছোঁয়া হয় না।
+  function nmiAutoSectionByType(type) {
+    try {
+      var sel = document.getElementById('nmi-cat'); if (!sel) return;
+      var want = (type === 'flatknit') ? /^flat\s*knit$/i : /^circular$/i;
+      var opt = Array.prototype.find.call(sel.options, function(o){ return want.test(String(o.value).trim()); });
+      if (!opt || sel.value === opt.value) return;
+      sel.value = opt.value;
+      nmiLoadMachines();
+    } catch(e) {}
   }
 
   // Issue Type dropdown color coding
