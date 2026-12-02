@@ -5660,7 +5660,8 @@ window.iglSaveNavVisibility = function() {
     <!-- 🗑️ বর্তমান Requisition List — যেসব আইটেম Issue করার সময় "Requisition দরকার"
          টিক দেওয়া হয়েছে, সেগুলো এখানে দেখা যাবে। ডিলিট করার সুযোগ শুধু Admin ও
          'gs_req_delete' পারমিশনপ্রাপ্ত ইউজারদের জন্য। -->
-    <div class="card" id="gmr-reqlist-card">
+    <!-- লুকানো: Requisition আলাদা ট্যাব ("Requisition") ও প্রিভিউতে আছে বলে পেজ থেকে সরানো হয়েছে; উপাদান ও ফাংশন আগের মতোই থাকল (কিছু ভাঙবে না) -->
+    <div class="card" id="gmr-reqlist-card" style="display:none;">
       <div class="card-header" style="background:#fef5e7;">
         <span>📋 বর্তমান Requisition List — <span id="gmr-reqlist-group-label"></span></span>
         <button class="btn btn-sm no-print" style="margin-left:auto;background:#ccc;" onclick="gsRenderReqFlagList()">🔄 রিফ্রেশ</button>
@@ -14174,7 +14175,9 @@ function gsRenderPreviewExcelJS(wb, group, items){
   });
 
   card.style.display = '';
-  showTab(wb.worksheets[0].name);
+  // ডিফল্ট ট্যাব: "Rcv & Issue" (না থাকলে প্রথম ট্যাব)
+  var _defWs = wb.worksheets.find(function(w){ return w.name === 'Rcv & Issue'; }) || wb.worksheets[0];
+  showTab(_defWs.name);
   card.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
