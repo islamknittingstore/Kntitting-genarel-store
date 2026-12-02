@@ -3362,6 +3362,29 @@ if('serviceWorker' in navigator){
 })();
 
 </script>
+<style id="igl-gmr-style">
+/* ── General Store Monthly Report প্রিভিউ: শুধু চেহারা (CSS/ক্লাস) — হিসাব, ডাটা বা Excel এক্সপোর্ট বদলায়নি ── */
+#gmr-preview-card { border-radius:14px; overflow:hidden; border:1px solid #cfe3dc; box-shadow:0 10px 26px -12px rgba(14,102,85,.45); }
+#gmr-preview-card .card-header { background:linear-gradient(135deg,#0b5345,#148f77) !important; color:#fff !important; font-weight:700; letter-spacing:.3px; }
+#gmr-preview-card .card-header span { color:#fff !important; }
+#gmr-preview-card .card-body { background:linear-gradient(180deg,#eef8f5 0,#fff 140px); }
+#gmr-preview-tabs { gap:8px !important; padding-bottom:4px; }
+#gmr-preview-tabs .gmr-tab { border:1px solid #cfe3dc; background:#fff; color:#145a4c; padding:7px 15px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; transition:transform .15s, box-shadow .15s, background .15s; box-shadow:0 1px 2px rgba(0,0,0,.07); white-space:nowrap; }
+#gmr-preview-tabs .gmr-tab:hover { transform:translateY(-2px); border-color:#148f77; box-shadow:0 6px 12px -5px rgba(20,143,119,.55); }
+#gmr-preview-tabs .gmr-tab.active { background:linear-gradient(135deg,#0b5345,#1abc9c); color:#fff; border-color:transparent; box-shadow:0 7px 14px -6px rgba(11,83,69,.8); transform:translateY(-1px); }
+#gmr-preview-content { border:1px solid #d3e6df; border-radius:10px; background:#fff; scrollbar-width:thin; scrollbar-color:#9fcfc2 #eef8f5; }
+#gmr-preview-content::-webkit-scrollbar { width:10px; height:10px; }
+#gmr-preview-content::-webkit-scrollbar-thumb { background:#9fcfc2; border-radius:8px; }
+#gmr-preview-content::-webkit-scrollbar-track { background:#eef8f5; }
+#gmr-preview-content table { min-width:100%; }
+#gmr-preview-content td { padding:6px 11px !important; border-bottom:1px solid #e4eeea; transition:background .12s; }
+#gmr-preview-content tr:nth-child(even) td:not(.gmr-sh):not(.gmr-grp) { background-color:#f5faf8; }
+#gmr-preview-content tr:hover td:not(.gmr-sh):not(.gmr-grp) { background-color:#dff3ec; }
+#gmr-preview-content .gmr-sh { background:linear-gradient(135deg,#17263a,#2c3e50) !important; color:#fff !important; letter-spacing:.3px; font-weight:700; border-color:#40607a !important; }
+#gmr-preview-content .gmr-grp { background:#d6f1e8 !important; color:#0b5345 !important; font-size:13px; border-bottom:1px solid #a9dccd !important; }
+#gmr-preview-content .gmr-grp:first-child { border-left:4px solid #1abc9c !important; }
+#gmr-preview-content .gmr-num { text-align:center; font-variant-numeric:tabular-nums; font-weight:700; color:#17324d; }
+</style>
 <style id="igl-select-fit">
 /* General Store Receive/Issue ফর্ম: select-এর ভেতরের বাঁ-ডান বাড়তি ফাঁকা (আগে ১৮px) কমিয়ে লেখার জায়গা বাড়ানো */
 #page-receive .cf-pair select.form-control, #page-issue .cf-pair select.form-control { padding-left: 5px; padding-right: 2px; text-overflow: ellipsis; }
@@ -14039,6 +14062,15 @@ function gsRenderPreviewExcelJS(wb, group, items){
     for (var r=1; r<=ws.rowCount; r++){
       var row = ws.getRow(r);
       var headerLevel = headerRowNums.indexOf(r); // -1 হলে হেডার না, নাহলে 0-based লেভেল
+      // Summary-র গ্রুপ-নামের রো (যেমন "Bearing") — শুধু প্রথম ঘরে বোল্ড নাম, বাকি সব ফাঁকা; পুরো রো সাজানো হবে (শুধু চেহারা)
+      var _grpRow = false;
+      if (ws.name === 'Summary' && r > 4 && headerLevel < 0) {
+        var _c1 = row.getCell(1), _t1 = _c1.value;
+        if (_t1 && typeof _t1 !== 'object' && _c1.font && _c1.font.bold && !itemNameSet[String(_t1)]) {
+          _grpRow = true;
+          for (var _cc = 2; _cc <= maxCol; _cc++) { var _v = row.getCell(_cc).value; if (_v !== null && _v !== undefined && _v !== '') { _grpRow = false; break; } }
+        }
+      }
       html += '<tr>';
       for (var c=1; c<=maxCol; c++){
         if (isMergedNonStart(r,c)) continue;
@@ -14071,13 +14103,17 @@ function gsRenderPreviewExcelJS(wb, group, items){
         if (cell.fill && cell.fill.fgColor) style += 'background:'+argbToCss(cell.fill.fgColor.argb)+';';
         if (cell.font && cell.font.color) style += 'color:'+argbToCss(cell.font.color.argb)+';';
         var tag = (cell.font && cell.font.bold) ? 'td' : 'td';
-        var cls = headerLevel >= 0 ? ' class="gmr-sh gmr-sh-lvl'+(headerLevel+1)+'"' : '';
+        var _clsList = [];
+        if (headerLevel >= 0) { _clsList.push('gmr-sh'); _clsList.push('gmr-sh-lvl'+(headerLevel+1)); }
+        else if (c > 1 && /^-?\d+(\.\d+)?$/.test(text.trim())) _clsList.push('gmr-num');
+        if (_grpRow) _clsList.push('gmr-grp');
+        var cls = _clsList.length ? ' class="'+_clsList.join(' ')+'"' : '';
         // 🖱️ Summary শীটে, item name-এর ঠিক cell-এ ডাবল-ক্লিক করলে Requisition-এ
         // যুক্ত করার পপআপ আসবে — column A এবং text টা known item name হলেই কাজ করবে
         var dblclickAttr = '';
         if (ws.name === 'Summary' && c === 1 && itemNameSet[text]) {
           style += 'cursor:pointer;';
-          cls += ' gmr-req-clickable';
+          cls = cls ? cls.replace(/"$/, ' gmr-req-clickable"') : ' class="gmr-req-clickable"';
           dblclickAttr = ' title="ডাবল-ক্লিক করে Requisition-এ যুক্ত করুন" ondblclick="gsReqPromptFromSummary(\''+String(group).replace(/'/g,"\\'")+'\',\''+text.replace(/'/g,"\\'")+'\')"';
         }
         html += '<'+tag+cls+' style="'+style+'"'+(rowspan>1?' rowspan="'+rowspan+'"':'')+(colspan>1?' colspan="'+colspan+'"':'')+dblclickAttr+'>'+text+'</'+tag+'>';
@@ -14121,8 +14157,7 @@ function gsRenderPreviewExcelJS(wb, group, items){
   function showTab(name){
     contentEl.innerHTML = sheetHtmls[name];
     Array.prototype.forEach.call(tabsEl.children, function(btn){
-      btn.style.background = (btn.dataset.name===name) ? '#2c3e50' : '#eee';
-      btn.style.color = (btn.dataset.name===name) ? '#fff' : '#333';
+      btn.classList.toggle('active', btn.dataset.name===name);
     });
     stickifyHeaders(contentEl);
   }
@@ -14130,10 +14165,10 @@ function gsRenderPreviewExcelJS(wb, group, items){
   tabsEl.innerHTML = '';
   wb.worksheets.forEach(function(ws){
     var btn = document.createElement('button');
-    btn.textContent = ws.name;
+    var _tabIcon = /summary/i.test(ws.name) ? '📊 ' : /rcv|issue/i.test(ws.name) ? '🔁 ' : /requisition/i.test(ws.name) ? '📋 ' : /bearing/i.test(ws.name) ? '⚙️ ' : /belt/i.test(ws.name) ? '🎗️ ' : '📁 ';
+    btn.textContent = _tabIcon + ws.name;
     btn.dataset.name = ws.name;
-    btn.className = 'btn btn-sm';
-    btn.style.cssText = 'border:none;padding:6px 12px;border-radius:5px;cursor:pointer;font-size:12px;';
+    btn.className = 'gmr-tab';
     btn.onclick = function(){ showTab(ws.name); };
     tabsEl.appendChild(btn);
   });
