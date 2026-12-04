@@ -39939,6 +39939,19 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
       {key:'afterwash',label:'After Wash'}
     ];
 
+    // Working Day নিয়ম: একই দিনে কমপক্ষে ২টি আলাদা শিফটের (A/B/C) needle ইস্যু এন্ট্রি থাকলেই সেই দিন count হবে
+    function nurWorkEntryDays(){
+      return days.filter(function(d){
+        var sh={};
+        filtered.forEach(function(r){
+          if(r.date!==d) return;
+          var k=String(r.shift||'').trim().toUpperCase();
+          sh[k||'?']=true;
+        });
+        return Object.keys(sh).length>=2;
+      });
+    }
+
     function getQ(day,typeKey,wId,ndlType){
       return filtered.filter(function(r){
         // date match — off-day swap থাকলে effective date ব্যবহার হবে
@@ -40052,7 +40065,7 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
       var nurOffDays=nurGetOffDays().filter(function(d){
         var nd=new Date(d); return nd.getMonth()+1===month && nd.getFullYear()===year;
       });
-      var entryDays=days.filter(function(d){ return filtered.some(function(r){return r.date===d;}); });
+      var entryDays=nurWorkEntryDays();
       var wdSet=[];
       entryDays.forEach(function(d){ if(wdSet.indexOf(d)<0) wdSet.push(d); });
       nurOffDays.forEach(function(d){ if(wdSet.indexOf(d)<0) wdSet.push(d); });
@@ -40454,7 +40467,7 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
     var nurOffDays2=nurGetOffDays().filter(function(d){
       var nd=new Date(d); return nd.getMonth()+1===month && nd.getFullYear()===year;
     });
-    var p2EntryDays=days.filter(function(d){ return filtered.some(function(r){return r.date===d;}); });
+    var p2EntryDays=nurWorkEntryDays();
     var p2WdSet=[];
     p2EntryDays.forEach(function(d){ if(p2WdSet.indexOf(d)<0) p2WdSet.push(d); });
     nurOffDays2.forEach(function(d){ if(p2WdSet.indexOf(d)<0) p2WdSet.push(d); });
