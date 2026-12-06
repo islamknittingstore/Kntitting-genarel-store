@@ -40456,7 +40456,7 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
         if(!r.remarks) return false;
         if((r.needleType||'new').toLowerCase()!=='new') return false;
         var rm=r.remarks.trim().toLowerCase();
-        return rm.indexOf('new set')===0 || rm.indexOf('accident')>=0;
+        return rm.indexOf('accident')>=0; // এই পেজে New Set কলাম নেই, তাই New Set রিমার্কস বাদ
       }).map(function(r){ return nurStackErp(r.remarks.replace(/^Machine Accident/i,'m/c accident')); });
       var uniqueNewRemarks=[...new Set(newDayRemarks)].join(', ');
       p2+='<td style="border:1px solid #ddd;border-right:3px solid #000;padding:1px 3px;font-size:8px !important;color:#555;overflow:hidden;word-break:break-word;line-height:1.1;">'+uniqueNewRemarks+'</td>';
@@ -40477,7 +40477,7 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
         if(!r.remarks) return false;
         if((r.needleType||'new').toLowerCase()!=='used') return false;
         var rm=r.remarks.trim().toLowerCase();
-        return rm.indexOf('new set')===0 || rm.indexOf('accident')>=0;
+        return rm.indexOf('accident')>=0; // এই পেজে New Set কলাম নেই, তাই New Set রিমার্কস বাদ
       }).map(function(r){ return nurStackErp(r.remarks.replace(/^Machine Accident/i,'m/c accident')); });
       var uniqueUsedRemarks=[...new Set(usedDayRemarks)].join(', ');
       p2+='<td style="border:1px solid #ddd;padding:1px 3px;font-size:8px !important;color:#555;overflow:hidden;word-break:break-word;line-height:1.1;">'+uniqueUsedRemarks+'</td>';
