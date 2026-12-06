@@ -39926,14 +39926,32 @@ window.NEEDLE_MASTER = [{"id": "N001", "code": "60320 CB 0641 C1w", "name": "603
     _renderNURWithData(month, year, null);
   }
 
+  // 🔧 টাইপ 'setsetting' → 'newset' (শুধু type ফিল্ড বদলায়; পরিমাণ/তারিখ/মেশিন কিছুই মোছে না)। শুধু Admin, প্রতি সেশনে একবার।
+  function nurRepairSetSettingType(){
+    try {
+      if (window.__nurSsFixed) return;
+      if (!(window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role === 'admin')) return;
+      if (typeof NDB === 'undefined' || !Array.isArray(NDB.needles)) return;
+      var bad = NDB.needles.filter(function(r){ return r && r.type === 'setsetting'; });
+      window.__nurSsFixed = true;
+      if (!bad.length) return;
+      NDB.needles = NDB.needles.map(function(r){
+        return (r && r.type === 'setsetting') ? Object.assign({}, r, { type: 'newset', typeFixedFrom: 'setsetting', editedAt: new Date().toISOString() }) : r;
+      });
+      triggerAutoSave();
+      console.log('[NUR] setsetting -> newset fixed:', bad.length);
+    } catch(e) { console.warn('nurRepairSetSettingType', e); }
+  }
+
   function _renderNURWithData(month, year, fullHistory){
     var monthNames=['January','February','March','April','May','June','July','August','September','October','November','December'];
     var daysInMonth=new Date(year,month,0).getDate();
     var iss = fullHistory || ((typeof NDB!=='undefined')?NDB.needles:[]);
+    nurRepairSetSettingType();
     var filtered=iss.filter(function(r){
       var nd=new Date(r.date);
       return nd.getMonth()+1===month && nd.getFullYear()===year;
-    });
+    }).map(function(r){ return r.type==='setsetting' ? Object.assign({}, r, {type:'newset'}) : r; });
     var workers=getWorkers();
     var days=[];
     for(var d=1;d<=daysInMonth;d++)
@@ -43717,8 +43735,8 @@ function buildNeedleEditForm(e) {
 
   var typeOptions = [
     {v:'broken',l:'Broken'},{v:'designing',l:'Designing'},{v:'afterwash',l:'After Wash'},
-    {v:'flatknit',l:'Flat Knit'},{v:'setsetting',l:'Set Setting'},{v:'newset',l:'New Set'}
-  ].map(function(t){ return '<option value="'+t.v+'"'+(t.v===e.type?' selected':'')+'>'+t.l+'</option>'; }).join('');
+    {v:'flatknit',l:'Flat Knit'},{v:'newset',l:'New Set'}
+  ].map(function(t){ return '<option value="'+t.v+'"'+((t.v===e.type || (t.v==='newset' && e.type==='setsetting'))?' selected':'')+'>'+t.l+'</option>'; }).join('');
 
   var shiftOpts = ['A','B','C'].map(function(s){ return '<option value="'+s+'"'+(s===e.shift?' selected':'')+'>'+s+' Shift</option>'; }).join('');
 
@@ -43937,6 +43955,7 @@ async function saveEditEntry() {
     var machine    = (document.getElementById('edit-n-machine')||{}).value||'';
     var qty        = Number((document.getElementById('edit-n-qty')||{}).value||0);
     var type       = (document.getElementById('edit-n-type')||{}).value||'broken';
+    if (type === 'setsetting') type = 'newset';
     var needleType = (document.getElementById('edit-n-needletype')||{}).value||'new';
     var shift      = (document.getElementById('edit-n-shift')||{}).value||'A';
     var worker     = (document.getElementById('edit-n-worker')||{}).value||'';
