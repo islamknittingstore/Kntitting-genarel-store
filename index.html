@@ -1676,6 +1676,7 @@ if('serviceWorker' in navigator){
           }
         });
       }
+      try { if (typeof stnBfLockApply === 'function') stnBfLockApply(_mergedStnItems); } catch(e) {}  // 🔒 সার্ভারে যাওয়ার আগেও লক করা B/F ঠিক রাখো
       var _mergedPkgItems = _localPkgItems.slice();
       if (Array.isArray(remotePkgItems)) {
         var _localPkgIds = {}; _localPkgItems.forEach(function(it){ _localPkgIds[it.id] = true; });
@@ -1795,6 +1796,7 @@ if('serviceWorker' in navigator){
         stn: {
           // issues/receives এখন db.issues/db.receives এ আছে — duplicate এড়াতে এখানে রাখা হচ্ছে না
           items:        _mergedStnItems,
+          bfLock:       (typeof stnBfLockGet === 'function' ? stnBfLockGet() : null),
           requisitions: (typeof DB !== 'undefined') ? (DB.stnRequisitions||DB.requisitions||{}) : {},
           // Requisition Record — শুধুমাত্র তথ্যগত রেকর্ড, ব্যালেন্সে যোগ হয় না
           recordOnly:   (typeof DB !== 'undefined') ? (DB.stnRecordOnly||{}) : {}
@@ -2167,6 +2169,8 @@ if('serviceWorker' in navigator){
           }
         }
         if(data.stn){
+          // 🔒 B/F Lock আগে লোড করো, যাতে নিচে items সেট হওয়ার সময়ই লক প্রযোজ্য হয়
+          try { if (data.stn.bfLock && typeof stnBfLockLoad === 'function') stnBfLockLoad(data.stn.bfLock); } catch(e) {}
           // Stationery items → DB.stnItems (Firebase-only, in-memory)
           if(Array.isArray(data.stn.items)){
             // deletedIds দিয়ে filter — deleted item কখনো ফিরে আসবে না
@@ -8757,6 +8761,10 @@ function ok(msg) {
             <option value="11">November</option><option value="12">December</option>
           </select>
           <input type="number" class="form-control" id="ns-year" placeholder="বছর (ঐচ্ছিক)" style="width:130px;" oninput="renderNewSetLog()">
+          <span style="display:inline-flex;gap:0;">
+            <button type="button" id="ns-view-full" class="btn btn-sm" onclick="nsSetView('full')" style="border-radius:6px 0 0 6px;">📋 বিস্তারিত</button>
+            <button type="button" id="ns-view-short" class="btn btn-sm" onclick="nsSetView('short')" style="border-radius:0 6px 6px 0;">🗂 সংক্ষিপ্ত</button>
+          </span>
         </div>
       </div>
       <div class="header-print">
@@ -8773,7 +8781,7 @@ function ok(msg) {
         <div class="table-scroll">
           <table>
             <thead>
-              <tr>
+              <tr id="newSetLogHead">
                 <th>SL</th><th>Date</th><th>ERP No</th><th>Machine ID</th>
                 <th>Section</th><th>Gauge</th><th>Needle / Sinker</th><th>Type</th><th>Qty</th><th>Remarks</th>
                 <th class="no-print">Del</th>
@@ -10815,12 +10823,13 @@ const DB = {
   },
   get stnItems() {
     // Firebase থেকে লোড হলে সেটা দাও, না হলে built-in default
-    if (window._stnItemsArr && window._stnItemsArr.length > 0)
-      return window._stnItemsArr;
-    return window.preStnItems || [];
+    var _a = (window._stnItemsArr && window._stnItemsArr.length > 0) ? window._stnItemsArr : (window.preStnItems || []);
+    try { if (typeof stnBfLockApply === 'function') stnBfLockApply(_a); } catch(e) {}  // 🔒 লক করা B/F কখনো বদলাতে দেবে না
+    return _a;
   },
   set stnItems(v) {
     window._stnItemsArr = (v || []).slice(); // copy — reference problem এড়াতে
+    try { if (typeof stnBfLockApply === 'function') stnBfLockApply(window._stnItemsArr); } catch(e) {}
     window._stnItemsDirtyTs = Date.now(); // এই ডিভাইসে লোকাল পরিবর্তন হয়েছে (Firebase থেকে লোড/সেভ সফল হলে 0 হয়)
   },
   get pkgItems() {
@@ -32740,7 +32749,24 @@ function exportDailyExcel(date){
 // =====================================================================
 
 // -- New Set Log --
+// 🗂 সংক্ষিপ্ত ভিউ: প্রতি তারিখ + মেশিনে একটাই সিরিয়াল — Date, ERP No, Machine ID, Qty (মোট), নিডেল নাম ছাড়া
+function nsSetView(v) {
+  window._nsView = (v === 'short') ? 'short' : 'full';
+  try { localStorage.setItem('igl_ns_view', window._nsView); } catch(e) {}
+  renderNewSetLog();
+}
 function renderNewSetLog() {
+  if (!window._nsView) { try { window._nsView = localStorage.getItem('igl_ns_view') || 'full'; } catch(e) { window._nsView = 'full'; } }
+  var _short = window._nsView === 'short';
+  (function(){
+    var bf = document.getElementById('ns-view-full'), bs = document.getElementById('ns-view-short');
+    if (bf) { bf.style.background = _short ? '' : '#1a5276'; bf.style.color = _short ? '' : '#fff'; }
+    if (bs) { bs.style.background = _short ? '#1a5276' : ''; bs.style.color = _short ? '#fff' : ''; }
+    var hd = document.getElementById('newSetLogHead');
+    if (hd) hd.innerHTML = _short
+      ? '<th>SL</th><th>Date</th><th>ERP No</th><th>Machine ID</th><th>Qty</th>'
+      : '<th>SL</th><th>Date</th><th>ERP No</th><th>Machine ID</th><th>Section</th><th>Gauge</th><th>Needle / Sinker</th><th>Type</th><th>Qty</th><th>Remarks</th><th class="no-print">Del</th>';
+  })();
   var q = (document.getElementById('ns-search').value || '').toLowerCase();
   var month = document.getElementById('ns-month').value;
   var year = document.getElementById('ns-year').value;
@@ -32788,8 +32814,32 @@ function renderNewSetLog() {
   var summary = document.getElementById('newSetLogSummary');
 
   if (data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="11" class="no-data">No New Set records found</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="' + (_short ? 5 : 11) + '" class="no-data">No New Set records found</td></tr>';
     summary.textContent = '';
+    return;
+  }
+
+  if (_short) {
+    var _grp = {}, _order = [];
+    data.forEach(function(r){
+      var k = (r.date || '') + '||' + (r.machine || r.erp || '');
+      if (!_grp[k]) { _grp[k] = { date: r.date, erp: r.erp, machine: r.machine, qty: 0 }; _order.push(k); }
+      _grp[k].qty += Number(r.qty) || 0;
+      if (!_grp[k].erp && r.erp) _grp[k].erp = r.erp;
+    });
+    var rows = _order.map(function(k){ return _grp[k]; });
+    tbody.innerHTML = rows.map(function(g, i){
+      var rowStyle = isSingleMachineSearch ? ' style="background:'+(_nsDateColorMap[g.date]||'#f5f5f5')+';"' : '';
+      return '<tr' + rowStyle + '>' +
+        '<td>' + (i+1) + '</td>' +
+        '<td>' + fmtDate(g.date) + '</td>' +
+        '<td style="text-align:center;">' + (g.erp||'-') + '</td>' +
+        '<td><b>' + (g.machine||'-') + '</b></td>' +
+        '<td style="text-align:center;font-weight:700;">' + g.qty + '</td>' +
+        '</tr>';
+    }).join('');
+    var _tq = rows.reduce(function(s,g){return s+g.qty;},0);
+    summary.textContent = 'Total Machines: ' + rows.length + '  |  Total Qty: ' + _tq + ' pcs';
     return;
   }
 
@@ -42435,6 +42485,7 @@ function confirmRestoreFromJson() {
       <button onclick="document.getElementById('stn-bf-date').value='';stnBFCalc();" style="background:#e0e0e0;border:none;border-radius:4px;padding:5px 12px;cursor:pointer;font-size:12px;">✕ ক্লিয়ার</button>
       <span id="stn-bf-date-hint" style="font-size:11px;color:#888;">← তারিখ দিলে হিসাব দেখাবে</span>
     </div>
+    <div id="stn-bf-lockbar" style="padding:8px 22px;border-bottom:1px solid #e1bee7;display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex-shrink:0;font-size:12px;"></div>
     <!-- Table -->
     <div style="overflow-y:auto;flex:1;padding:0;">
       <table style="width:100%;border-collapse:collapse;font-size:13px;">
@@ -42784,6 +42835,107 @@ document.addEventListener('DOMContentLoaded',function(){
 
 // ══ STATIONERY B/F MODAL ══
 
+// ══ 🔒 STATIONERY B/F LOCK ══════════════════════════════════════════════
+// লক চালু থাকলে প্রতিটি Item-এর B/F আলাদা জায়গায় (igl_stn_bflock + Firebase stn.bfLock) সংরক্ষিত থাকে।
+// Item লিস্টে B/F যেভাবেই বদলে যাক (বাগ, পুরনো ডিভাইসের ডাটা, সিঙ্ক, ভুল সেভ) — পড়া, লেখা ও Firebase-এ পাঠানোর
+// আগে লকের মান আবার বসিয়ে দেওয়া হয়। শুধু Admin, B/F Update থেকে স্পষ্ট কনফার্ম করলেই বদলানো যায়।
+function stnBfLockGet() {
+  if (window._stnBfLock === undefined) {
+    try { window._stnBfLock = JSON.parse(localStorage.getItem('igl_stn_bflock') || 'null'); } catch(e) { window._stnBfLock = null; }
+  }
+  return window._stnBfLock || null;
+}
+function stnBfLockSave(lk) {
+  window._stnBfLock = lk || null;
+  try { localStorage.setItem('igl_stn_bflock', JSON.stringify(window._stnBfLock)); } catch(e) {}
+}
+function stnBfLockOn() { var l = stnBfLockGet(); return !!(l && l.on && l.vals); }
+function stnBfLockLoad(remote) {
+  // নতুন (at বড়) হলে Firebase-এরটা নাও; লোকাল নতুন হলে লোকালটাই থাকবে এবং পরের সেভে Firebase-এ যাবে
+  if (!remote || typeof remote !== 'object') return;
+  var loc = stnBfLockGet();
+  if (!loc || Number(remote.at || 0) >= Number(loc.at || 0)) stnBfLockSave(remote);
+}
+function stnBfLockApply(arr) {
+  var l = stnBfLockGet();
+  if (!l || !l.on || !l.vals || window._stnBfBypass || !Array.isArray(arr)) return 0;
+  var n = 0;
+  for (var i = 0; i < arr.length; i++) {
+    var it = arr[i];
+    if (!it || it.id == null) continue;
+    var v = l.vals[String(it.id)];
+    if (v === undefined) continue;
+    if (Number(it.bf) !== Number(v)) { it.bf = Number(v); n++; }
+  }
+  if (n) {
+    window._stnBfLockHits = (window._stnBfLockHits || 0) + n;
+    console.warn('[B/F LOCK] ' + n + ' টি item-এর বদলে যাওয়া B/F লকের মানে ফিরিয়ে দেওয়া হয়েছে');
+    if (!window._stnBfLockToasted) { window._stnBfLockToasted = true; try { toast('🔒 লক করা B/F বদলানোর চেষ্টা আটকানো হয়েছে (' + n + ' টি আইটেম)', 'warning'); } catch(e) {} }
+  }
+  return n;
+}
+function stnBfLockSnapshot(items) {
+  var vals = {};
+  (items || []).forEach(function(it){ if (it && it.id != null) vals[String(it.id)] = Number(it.bf) || 0; });
+  return vals;
+}
+function stnBfLockBy() { var u = window.IGL_CURRENT_USER; return (u && (u.name || u.username)) || 'admin'; }
+async function stnBfLockAll() {
+  var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+  if (role !== 'admin') { toast('❌ শুধুমাত্র Admin এই কাজ করতে পারবেন!', 'error'); return; }
+  var items = DB.stnItems || [];
+  var ok = await igl_confirm('এই মুহূর্তের সব Stationery Item-এর B/F লক হবে।\n\nলকের পর Admin ছাড়া কেউ B/F বদলাতে পারবে না, আর বাগ/সিঙ্ক সমস্যায়ও B/F বদলাবে না।\n\nলক করবেন?', '', '🔒');
+  if (!ok) return;
+  stnBfLockSave({ on: true, at: Date.now(), by: stnBfLockBy(), vals: stnBfLockSnapshot(items) });
+  stnFbSaveNow();
+  stnBfLockRenderBar();
+  toast('🔒 B/F লক হয়েছে (' + items.length + ' টি আইটেম)', 'success');
+}
+async function stnBfUnlockAll() {
+  var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+  if (role !== 'admin') { toast('❌ শুধুমাত্র Admin এই কাজ করতে পারবেন!', 'error'); return; }
+  var ok = await igl_confirm('B/F লক খুলে ফেলা হবে।\n\nএরপর B/F আবার বদলানো যাবে (বাগ/সিঙ্ক থেকেও বদলাতে পারে)।\n\nআনলক করবেন?', '', '🔓');
+  if (!ok) return;
+  stnBfLockSave({ on: false, at: Date.now(), by: stnBfLockBy(), vals: {} });
+  stnFbSaveNow();
+  stnBfLockRenderBar();
+  toast('🔓 B/F আনলক হয়েছে', 'success');
+}
+// B/F Update সেভের আগে: লক থাকলে শুধু Admin + স্পষ্ট কনফার্ম; পাশ করলে সেভের সময়টুকু লক ছাড় পায়
+async function stnBfLockGate() {
+  if (!stnBfLockOn()) return true;
+  var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+  if (role !== 'admin') { toast('🔒 B/F লক করা আছে — Admin ছাড়া বদলানো যাবে না!', 'error'); return false; }
+  var ok = await igl_confirm('🔒 B/F লক করা আছে!\n\nতবুও B/F বদলাবেন? সেভ হলে নতুন মানই লক হয়ে থাকবে।', '', '⚠️');
+  if (!ok) return false;
+  window._stnBfBypass = true;
+  return true;
+}
+// B/F সেভ শেষে: লক চালু থাকলে নতুন মানগুলো লকে বসাও এবং ছাড় বন্ধ করো
+function stnBfLockRelock(items) {
+  try {
+    var l = stnBfLockGet();
+    if (l && l.on && items) stnBfLockSave({ on: true, at: Date.now(), by: stnBfLockBy(), vals: stnBfLockSnapshot(items) });
+  } finally { window._stnBfBypass = false; }
+}
+function stnBfLockRenderBar() {
+  var el = document.getElementById('stn-bf-lockbar'); if (!el) return;
+  var l = stnBfLockGet();
+  var btn = 'border:none;border-radius:6px;padding:5px 12px;cursor:pointer;font-size:12px;font-weight:700;color:#fff;';
+  if (stnBfLockOn()) {
+    var d = l.at ? new Date(l.at) : null;
+    var ds = d ? (String(d.getDate()).padStart(2,'0') + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + d.getFullYear()) : '';
+    el.style.background = '#eafaf1';
+    el.innerHTML = '<span style="font-weight:700;color:#117a65;">🔒 B/F লক করা আছে</span><span style="color:#555;">(' + Object.keys(l.vals).length + ' টি আইটেম' + (ds ? ' • ' + ds : '') + ')</span>'
+      + '<span style="flex:1;"></span><button onclick="stnBfLockAll()" style="' + btn + 'background:#2e86c1;" title="বর্তমান B/F আবার লক করুন">🔒 আবার লক</button>'
+      + '<button onclick="stnBfUnlockAll()" style="' + btn + 'background:#c0392b;">🔓 আনলক</button>';
+  } else {
+    el.style.background = '#fef9e7';
+    el.innerHTML = '<span style="font-weight:700;color:#b9770e;">🔓 B/F লক নেই</span><span style="color:#555;">— লক করলে Admin ছাড়া কেউ, এমনকি বাগেও B/F বদলাবে না</span>'
+      + '<span style="flex:1;"></span><button onclick="stnBfLockAll()" style="' + btn + 'background:#117a65;">🔒 বর্তমান B/F লক করুন</button>';
+  }
+}
+
 function stnShowBFModal() {
   if(!window.IGL_CURRENT_USER || window.IGL_CURRENT_USER.role !== 'admin'){
     toast('❌ শুধুমাত্র Admin এই কাজ করতে পারবেন!','error'); return;
@@ -42792,6 +42944,7 @@ function stnShowBFModal() {
   document.getElementById('stn-bf-save-btn').style.display = 'none';
   document.getElementById('stn-bf-date-hint').textContent = '← তারিখ দিলে হিসাব দেখাবে';
   stnBFCalc();
+  try { stnBfLockRenderBar(); } catch(e) {}
   document.getElementById('stnBFModal').style.display = 'flex';
 }
 
@@ -42856,6 +43009,7 @@ async function stnSaveManualBF() {
   );
   if(!ok) return;
 
+  if (!(await stnBfLockGate())) return;
   var items = [];
   if(!items.length){ items = DB.stnItems; }
 
@@ -42868,7 +43022,7 @@ async function stnSaveManualBF() {
   });
   // 🔒 B/F বদলালে অবশ্যই setter দিয়ে লিখতে হবে (লোকাল-পরিবর্তন চিহ্নিত হয়) — নইলে সেভের সময়
   // Firebase-এর পুরনো B/F লোকাল মানকে ওভাররাইট করে দেয় এবং বদল হারিয়ে যায়।
-  if (updated) { DB.stnItems = items; stnFbSaveNow(); } else { triggerAutoSave(); }
+  if (updated) { DB.stnItems = items; stnBfLockRelock(items); stnFbSaveNow(); } else { stnBfLockRelock(null); triggerAutoSave(); }
   document.getElementById('stnBFModal').style.display = 'none';
   if(typeof renderStationeryDashboard==='function') renderStationeryDashboard();
   toast('✅ '+updated+' টি item এর B/F Manual Save হয়েছে!', 'success');
@@ -42890,6 +43044,7 @@ async function stnSaveAllBF() {
   );
   if(!ok) return;
 
+  if (!(await stnBfLockGate())) return;
   var items = [];
   if(!items.length){ items = DB.stnItems; }
 
@@ -42900,7 +43055,7 @@ async function stnSaveAllBF() {
     var it = items.find(function(x){return x.name===itemName;});
     if(it){ it.bf = newBF; updated++; }
   });
-  if (updated) { DB.stnItems = items; stnFbSaveNow(); } else { triggerAutoSave(); }
+  if (updated) { DB.stnItems = items; stnBfLockRelock(items); stnFbSaveNow(); } else { stnBfLockRelock(null); triggerAutoSave(); }
 
   document.getElementById('stnBFModal').style.display = 'none';
   if(typeof renderStationeryDashboard==='function') renderStationeryDashboard();
