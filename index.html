@@ -6448,6 +6448,7 @@ window.iglSaveNavVisibility = function() {
         <button onclick="stnImOpenOrphanRepair()" style="background:linear-gradient(135deg,#b9770e,#e67e22);border:none;color:#fff;padding:9px 18px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px;" title="Item Master এ নাম বদলানোর পর যেসব পুরনো Receive/Issue রেকর্ড এখনো পুরনো নামে রয়ে গেছে (Chalan/Slip পেজে যেগুলো মিসিং দেখায়), সেগুলো খুঁজে বর্তমান Item এর সাথে re-link করে দেয়">🔧 হারানো Item রিপেয়ার</button>
         <button onclick="stnImMergeDuplicates()" id="sim-merge-btn" style="display:none;background:linear-gradient(135deg,#922b21,#e74c3c);border:none;color:#fff;padding:9px 18px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px;">⚠️ Duplicate মার্জ করুন</button>
         <button onclick="stnBulkFixRequisitionRates()" style="background:linear-gradient(135deg,#6c3483,#9b59b6);border:none;color:#fff;padding:9px 18px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px;" title="প্রতিটি মাসের Requisition-এ Item Master-এর Rate History অনুযায়ী সঠিক Rate বসিয়ে দেয়">🧾 অডিট রেট ফিক্স</button>
+        <button onclick="stnGroupSimilarItems()" style="background:linear-gradient(135deg,#1f618d,#2e86c1);border:none;color:#fff;padding:9px 18px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px;" title="একই নামের (প্রথম শব্দ মেলে) আইটেমগুলো পাশাপাশি সাজায় — কোনো ডাটা/ব্যালেন্স বদলায় না">🔤 একই নাম একসাথে</button>
         <button onclick="stnImPageAdd()" style="background:linear-gradient(135deg,#1a6b3a,#27ae60);border:none;color:#fff;padding:9px 18px;border-radius:6px;cursor:pointer;font-weight:700;font-size:13px;">➕ নতুন Item</button>
       </div>
     </div>
@@ -33750,7 +33751,7 @@ function stnModalAdd(){
   } else {
     // অন্য category → stnItems-এ যাবে
     var arr=DB.stnItems;
-    arr.push({id:'stn_item_'+Date.now(),group:'Stationery',category:cat,name:name});
+    stnInsertItemSmart(arr, {id:'stn_item_'+Date.now(),group:'Stationery',category:cat,name:name});
     DB.stnItems=arr;
     clearTimeout(window._fbSaveTimer);
     if(typeof window.fbSaveAll === 'function') window.fbSaveAll();
@@ -34488,6 +34489,56 @@ function stnImEdit(idx) {
   };
 }
 
+// নতুন Stationery Item লিস্টের শেষে না বসিয়ে একই নামের (প্রথম শব্দ মেলে, যেমন Register / Binder / Scale) আইটেমের ঠিক পরে বসায়;
+// না মিললে একই Category-র শেষে; তাও না মিললে সবার শেষে। (লকের/ব্যালেন্সের কোনো হিসাব এতে বদলায় না — শুধু সাজানোর ক্রম)
+function stnInsertItemSmart(arr, item) {
+  function key(n) {
+    var m = String(n || '').toLowerCase().replace(/^[^a-z0-9\u0980-\u09ff]+/, '').match(/^[a-z0-9\u0980-\u09ff]+/);
+    return m ? m[0] : '';
+  }
+  var k = key(item.name), at = -1, i;
+  if (k.length >= 3) {
+    for (i = 0; i < arr.length; i++) if (arr[i] && key(arr[i].name) === k) at = i;
+  }
+  if (at < 0 && item.category) {
+    for (i = 0; i < arr.length; i++) if (arr[i] && arr[i].category === item.category) at = i;
+  }
+  if (at < 0) arr.push(item); else arr.splice(at + 1, 0, item);
+  return arr;
+}
+
+// 🔤 একই প্রথম-শব্দের আইটেমগুলো (Register, Binder, Scale…) প্রথম আইটেমের জায়গায় একসাথে করে সাজায়।
+// শুধু লিস্টের ক্রম বদলায় — নাম, ID, B/F, Rate, Receive/Issue কিছুই না। বাকি আইটেমের আপেক্ষিক ক্রম অক্ষুণ্ণ।
+async function stnGroupSimilarItems() {
+  var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+  if (role !== 'admin') { toast('❌ শুধুমাত্র Admin এই কাজ করতে পারবেন!', 'error'); return; }
+  function key(n) {
+    var m = String(n || '').toLowerCase().replace(/^[^a-z0-9\u0980-\u09ff]+/, '').match(/^[a-z0-9\u0980-\u09ff]+/);
+    return m ? m[0] : '';
+  }
+  var src = (DB.stnItems || []).slice();
+  var groups = {}, order = [];
+  src.forEach(function(it, i){
+    var k = key(it.name); if (k.length < 3) k = '\u0000' + i;
+    if (!groups[k]) { groups[k] = []; order.push(k); }
+    groups[k].push(it);
+  });
+  var out = [];
+  order.forEach(function(k){ groups[k].forEach(function(it){ out.push(it); }); });
+  var moved = [];
+  out.forEach(function(it, i){ if (it !== src[i]) moved.push(it.name); });
+  if (out.length !== src.length) { toast('❌ সাজানো যায়নি (আইটেম সংখ্যা মেলেনি)', 'error'); return; }
+  if (!moved.length) { toast('✅ সব আইটেম আগে থেকেই গুছিয়ে আছে', 'success'); return; }
+  var multi = order.filter(function(k){ return groups[k].length > 1; }).map(function(k){ return groups[k][0].name.split(/\s+/)[0] + ' (' + groups[k].length + ')'; });
+  var ok = await igl_confirm('একই নামের আইটেম পাশাপাশি সাজানো হবে।\n\nগ্রুপ: ' + multi.join(', ') + '\n\nশুধু ক্রম বদলাবে — ডাটা/ব্যালেন্স/B/F অপরিবর্তিত।\n\nসাজাবেন?', '', '🔤');
+  if (!ok) return;
+  DB.stnItems = out;
+  stnFbSaveNow();
+  try { stnItemMasterRender(); } catch(e) {}
+  try { if (typeof renderStationeryDashboard === 'function') renderStationeryDashboard(); } catch(e) {}
+  toast('✅ ' + moved.length + ' টি আইটেমের অবস্থান গুছানো হয়েছে', 'success');
+}
+
 function stnImPageAdd() {
   var overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:999999;display:flex;align-items:center;justify-content:center;';
@@ -34513,7 +34564,7 @@ function stnImPageAdd() {
     if ((DB.stnItems||[]).find(function(i){ return i.name===name; })) { err.textContent='⚠️ এই আইটেম আগেই আছে!'; return; }
     var rh = rate>0?[{rate:rate, month:new Date().toISOString().slice(0,7), setAt:new Date().toISOString()}]:[];
     var arr = DB.stnItems||[];
-    arr.push({id:'stn_item_'+Date.now(), name:name, category:cat, group:'Stationery', unit:unit, rate:rate, rateEffDate:new Date().toISOString().slice(0,7), rateHistory:rh});
+    stnInsertItemSmart(arr, {id:'stn_item_'+Date.now(), name:name, category:cat, group:'Stationery', unit:unit, rate:rate, rateEffDate:new Date().toISOString().slice(0,7), rateHistory:rh});
     DB.stnItems = arr;
     stnFbSaveNow();
     stnPopulateItems('stn-r-item', document.getElementById('stn-r-section')?document.getElementById('stn-r-section').value:''); stnPopulateItems('stn-i-item', document.getElementById('stn-i-section')?document.getElementById('stn-i-section').value:'');
