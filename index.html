@@ -1455,6 +1455,157 @@ if('serviceWorker' in navigator){
   var _fbApp = firebase.initializeApp(firebaseConfig);
   var _fbDb  = firebase.database();
 
+  // ══ 📅 YEAR CONTEXT (বছরভিত্তিক আলাদা ডেটা) ═══════════════════════════════
+  // ডিফল্ট (IGL_LEGACY_YEAR = এখনকার ডেটা) → কোনো পরিবর্তন নেই, নিচের patch চলেই না।
+  // অন্য বছর বেছে নিলে (?y=2027 বা Year Manager) সব Firebase পথের আগে "y2027/" বসে — মূল ডেটা ছোঁয়াই হয় না।
+  // ইউজার/পাসওয়ার্ড/সেটিংস ও মেশিন-প্রোডাকশন ইতিহাস সব বছরে একই (global) থাকে।
+  var IGL_LEGACY_YEAR = 2026;
+  var _iglRootRef = _fbDb.ref.bind(_fbDb);   // আসল root (বছর-prefix ছাড়া) — Raw Backup এর জন্য
+  window._iglRootRef = _iglRootRef;
+  (function () {
+    var y = IGL_LEGACY_YEAR;
+    try {
+      var m = /[?&]y=(\d{4})/.exec(location.search);
+      if (m) { y = +m[1]; localStorage.setItem('igl_active_year', String(y)); }
+      else { var s = localStorage.getItem('igl_active_year'); if (s && /^\d{4}$/.test(s)) y = +s; }
+    } catch (e) {}
+    if (y < IGL_LEGACY_YEAR || y > 2100) y = IGL_LEGACY_YEAR;
+    window.IGL_ACTIVE_YEAR = y;
+    window.IGL_YEAR_PREFIX = (y === IGL_LEGACY_YEAR) ? '' : ('y' + y + '/');
+    if (!window.IGL_YEAR_PREFIX) return;   // ← ডিফল্ট বছর: কিছুই patch হয় না
+
+    var prefix = window.IGL_YEAR_PREFIX;
+    var GLOBAL_PATHS = ['.info', 'igl_machprod_v2', 'igl_machine_rundate_v2', 'igl_machine_baseline_v2',
+      'igl_mss_excluded_print', 'igl_set_replace_v2', 'nur_prod', 'igl_erp/settings', 'igl_erp/admin_personal'];
+    _fbDb.ref = function (p) {
+      if (p === undefined || p === null) return _iglRootRef(prefix.slice(0, -1));
+      if (typeof p !== 'string') return _iglRootRef(p);
+      var q = p.replace(/^\/+/, '');
+      for (var i = 0; i < GLOBAL_PATHS.length; i++) {
+        if (q === GLOBAL_PATHS[i] || q.indexOf(GLOBAL_PATHS[i] + '/') === 0) return _iglRootRef(q);
+      }
+      return _iglRootRef(prefix + q);
+    };
+
+    // localStorage ক্যাশ: ডেটা-কী গুলোর আগে "y2027:" — এক বছরের ক্যাশ অন্য বছরে মিশবে না। লগইন/পাসওয়ার্ড/UI সেটিং শেয়ার্ড।
+    var SHARED = /(raw_backup|session|_pw|pin|users_override|user_permissions|photo|drive|folder|font|orient|bold|active_year|nav_hidden|_view|lock|theme|master_pw)/i;
+    var nsKey = function (k) { k = String(k); return SHARED.test(k) ? k : ('y' + y + ':' + k); };
+    var gi = Storage.prototype.getItem, si = Storage.prototype.setItem, ri = Storage.prototype.removeItem;
+    Storage.prototype.getItem = function (k) { return gi.call(this, this === window.localStorage ? nsKey(k) : k); };
+    Storage.prototype.setItem = function (k, v) { return si.call(this, this === window.localStorage ? nsKey(k) : k, v); };
+    Storage.prototype.removeItem = function (k) { return ri.call(this, this === window.localStorage ? nsKey(k) : k); };
+
+    document.addEventListener('DOMContentLoaded', function () {
+      var b = document.createElement('div');
+      b.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483000;background:#c0392b;color:#fff;font-weight:800;font-size:12px;padding:3px 14px;border-radius:0 0 8px 8px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);';
+      b.textContent = '📅 ' + y + ' সালের ডেটা (আলাদা) — ক্লিক করে ম্যানেজ করুন';
+      b.onclick = function () { if (typeof iglYearManager === 'function') iglYearManager(); };
+      document.body.appendChild(b);
+    });
+  })();
+
+  // ── 📅 Year Manager (Admin) + 💾 Raw Firebase Backup ──
+  function iglYearManager() {
+    var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+    if (role !== 'admin') { try { toast('❌ শুধুমাত্র Admin', 'error'); } catch (e) {} return; }
+    var cur = window.IGL_ACTIVE_YEAR, legacy = IGL_LEGACY_YEAR;
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483100;display:flex;align-items:center;justify-content:center;';
+    ov.innerHTML = '<div style="background:#fff;border-radius:12px;padding:22px 24px;width:min(440px,92vw);font-size:13px;line-height:1.6;">'
+      + '<div style="font-size:16px;font-weight:800;color:#1a5276;margin-bottom:8px;">📅 Year Manager</div>'
+      + '<div style="background:#eaf4fb;border-radius:8px;padding:8px 12px;margin-bottom:10px;">এখন খোলা: <b>' + cur + '</b>' + (cur === legacy ? ' (মূল/চলতি ডেটা)' : ' (আলাদা বছরের ডেটা — মূল ' + legacy + ' ডেটা অক্ষত)') + '</div>'
+      + '<div style="color:#666;font-size:12px;margin-bottom:10px;">অন্য বছর খুললে সেটা আলাদা ফোল্ডারে (y&lt;বছর&gt;) চলে — ' + legacy + ' এর ডেটা ছোঁয়া হয় না। নতুন বছর শুরুতে ফাঁকা থাকে; B/F বসানোর "বছর-শেষ টুল" আলাদা ধাপে আসছে।</div>'
+      + '<div style="display:flex;gap:8px;margin-bottom:10px;"><input id="igl-ym-year" type="number" min="' + legacy + '" max="2100" value="' + (cur === legacy ? legacy + 1 : cur) + '" style="flex:1;padding:7px;border:1px solid #ccc;border-radius:6px;">'
+      + '<button id="igl-ym-open" style="background:#117a65;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer;">খুলুন</button></div>'
+      + (cur !== legacy ? '<button id="igl-ym-back" style="width:100%;background:#2e86c1;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">⬅️ মূল ' + legacy + ' ডেটায় ফিরুন</button>' : '')
+      + '<div style="border:1px solid #d6eaf8;border-radius:8px;padding:10px;margin-bottom:10px;background:#f8fbfe;"><div style="font-weight:700;color:#1a5276;margin-bottom:6px;">☁️ Google Drive-এ মাসিক অটো Backup</div>'
+      + '<input id="igl-ym-url" placeholder="Apps Script Web App URL (…/exec)" value="' + (iglRawDriveCfg().url || '').replace(/"/g, '&quot;') + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-bottom:6px;font-size:12px;">'
+      + '<input id="igl-ym-key" type="password" placeholder="গোপন কী (স্ক্রিপ্টের SECRET)" value="' + (iglRawDriveCfg().key || '').replace(/"/g, '&quot;') + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-bottom:6px;font-size:12px;">'
+      + '<div style="display:flex;gap:6px;"><button id="igl-ym-save" style="flex:1;background:#2e86c1;color:#fff;border:none;border-radius:6px;padding:7px;font-weight:700;cursor:pointer;">সেভ</button>'
+      + '<button id="igl-ym-send" style="flex:1;background:#117a65;color:#fff;border:none;border-radius:6px;padding:7px;font-weight:700;cursor:pointer;">এখনই Drive-এ পাঠান</button></div>'
+      + '<div style="font-size:11px;color:#666;margin-top:6px;">শেষ সফল: ' + ((function(){ try { return localStorage.getItem('igl_raw_backup_last') || 'এখনো নেই'; } catch (e) { return 'এখনো নেই'; } })()) + '</div></div>'
+      + '<button id="igl-ym-raw" style="width:100%;background:#b9770e;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">💾 Raw Firebase Backup (সব বছর, পুরো ডেটাবেস)</button>'
+      + '<button id="igl-ym-close" style="width:100%;background:#eee;border:none;border-radius:6px;padding:8px;cursor:pointer;">বন্ধ করুন</button></div>';
+    document.body.appendChild(ov);
+    function go(y) { try { localStorage.setItem('igl_active_year', String(y)); } catch (e) {} location.href = location.pathname + '?y=' + y; }
+    ov.querySelector('#igl-ym-open').onclick = function () {
+      var y = parseInt(ov.querySelector('#igl-ym-year').value, 10);
+      if (!y || y < legacy || y > 2100) { alert('সঠিক বছর দিন (' + legacy + ' বা পরের)'); return; }
+      if (confirm(y + ' সালের আলাদা ডেটা খোলা হবে (প্রথমবার ফাঁকা থাকবে)। মূল ' + legacy + ' ডেটা অক্ষত থাকবে। চালিয়ে যাবেন?')) go(y);
+    };
+    var bk = ov.querySelector('#igl-ym-back'); if (bk) bk.onclick = function () { go(legacy); };
+    ov.querySelector('#igl-ym-close').onclick = function () { document.body.removeChild(ov); };
+    ov.querySelector('#igl-ym-raw').onclick = iglRawFirebaseBackup;
+    ov.querySelector('#igl-ym-save').onclick = function () {
+      try { localStorage.setItem('igl_raw_backup_url', ov.querySelector('#igl-ym-url').value.trim()); localStorage.setItem('igl_raw_backup_key', ov.querySelector('#igl-ym-key').value.trim()); toast('✅ Drive সেটিং সেভ হয়েছে', 'success'); } catch (e) {}
+    };
+    ov.querySelector('#igl-ym-send').onclick = function () {
+      try { localStorage.setItem('igl_raw_backup_url', ov.querySelector('#igl-ym-url').value.trim()); localStorage.setItem('igl_raw_backup_key', ov.querySelector('#igl-ym-key').value.trim()); } catch (e) {}
+      iglRawBackupToDrive(true);
+    };
+  }
+  // ☁️ Raw Backup → Google Drive (আলাদা Apps Script, নতুন ফাইল যোগ হয় — পুরনো কখনো মোছে/বদলায় না)
+  function iglRawDriveCfg() {
+    var g = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+    return { url: g('igl_raw_backup_url'), key: g('igl_raw_backup_key') };
+  }
+  function iglRawBackupToDrive(manual) {
+    var cfg = iglRawDriveCfg();
+    if (!cfg.url || !cfg.key) { if (manual) alert('আগে Year Manager-এ Apps Script URL ও গোপন কী সেট করুন।'); return Promise.resolve(false); }
+    var say = function (m, t) { try { toast(m, t || 'info'); } catch (e) {} };
+    if (manual) say('⏳ Firebase থেকে ডেটা নিয়ে Drive-এ পাঠানো হচ্ছে...');
+    return window._iglRootRef().once('value').then(function (snap) {
+      var json = JSON.stringify(snap.val() || {});
+      var d = new Date(), pad = function (n) { return ('0' + n).slice(-2); };
+      var name = 'IGL_Firebase_RAW_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+      return fetch(cfg.url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ key: cfg.key, name: name, json: json }) })
+        .then(function () { return new Promise(function (r) { setTimeout(r, 4000); }); })
+        .then(function () { return fetch(cfg.url + (cfg.url.indexOf('?') < 0 ? '?' : '&') + 'key=' + encodeURIComponent(cfg.key)); })
+        .then(function (r) { return r.json(); })
+        .then(function (v) {
+          if (v && v.status === 'ok' && v.name === name && v.size > 1000) {
+            try { localStorage.setItem('igl_raw_backup_done', d.getFullYear() + '-' + pad(d.getMonth() + 1)); localStorage.setItem('igl_raw_backup_last', name + ' (' + Math.round(v.size / 1024) + ' KB)'); } catch (e) {}
+            say('✅ Drive-এ Backup সেভ ও যাচাই হয়েছে: ' + name, 'success'); return true;
+          }
+          say('⚠️ Drive-এ পাঠানো হয়েছে কিন্তু যাচাই করা যায়নি (কী/URL দেখুন)', 'warning'); return false;
+        });
+    }).catch(function (e) { say('❌ Drive Backup ব্যর্থ: ' + (e && e.message), 'error'); return false; });
+  }
+  // Admin লগইনের পর প্রতি মাসে একবার নিজে থেকে চলে (সেট করা থাকলে); না থাকলে মাসে একবার মনে করিয়ে দেয়
+  (function () {
+    var tries = 0, t = setInterval(function () {
+      tries++;
+      var u = window.IGL_CURRENT_USER;
+      if (tries > 90) { clearInterval(t); return; }
+      if (!(u && u.role === 'admin' && window._fbInitialLoadDone)) return;
+      clearInterval(t);
+      try {
+        var d = new Date(), mk = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+        if (localStorage.getItem('igl_raw_backup_done') === mk) return;
+        var cfg = iglRawDriveCfg();
+        if (cfg.url && cfg.key) { setTimeout(function () { iglRawBackupToDrive(false); }, 8000); }
+        else if (localStorage.getItem('igl_raw_backup_nag') !== mk) {
+          localStorage.setItem('igl_raw_backup_nag', mk);
+          toast('💾 এ মাসের Raw Backup এখনো নেওয়া হয়নি — Settings → Year Manager থেকে নিন', 'warning');
+        }
+      } catch (e) {}
+    }, 10000);
+  })();
+
+  function iglRawFirebaseBackup() {
+    try { toast('⏳ Firebase থেকে পুরো ডেটা নামানো হচ্ছে...', 'info'); } catch (e) {}
+    window._iglRootRef().once('value').then(function (snap) {
+      var data = snap.val() || {};
+      var d = new Date(), pad = function (n) { return ('0' + n).slice(-2); };
+      var name = 'IGL_Firebase_RAW_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+      var blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1500);
+      try { toast('✅ Raw Backup নামানো হয়েছে: ' + name, 'success'); } catch (e) {}
+    }).catch(function (e) { alert('Backup ব্যর্থ: ' + (e && e.message)); });
+  }
+
   // ── Firebase RTDB Key Sanitizer ──────────────────────────────────────
   // Firebase key-তে এই ক্যারেক্টারগুলো থাকতে পারে না: . # $ / [ ]
   // আইটেমের নামে এগুলো (বিশেষ করে "/" — যেমন "PVC Pipe-1/2 Inchi") থাকলে
@@ -7916,6 +8067,8 @@ function ok(msg) {
         </p>
         <div class="action-bar">
           <button class="btn btn-warning" onclick="exportData(); return false;">Full Data Backup (JSON)</button>
+          <button class="btn btn-outline" onclick="iglRawFirebaseBackup(); return false;" title="Firebase-এর পুরো ডেটাবেস (সব বছর, igl_v3 সহ) যেমন আছে তেমন নামায়">💾 Raw Firebase Backup</button>
+          <button class="btn btn-outline" onclick="iglYearManager(); return false;">📅 Year Manager</button>
           <button class="btn btn-outline" onclick="importData(); return false;">Restore from Backup</button>
           <!-- ⚠️ "Delete All Data" বাটন ইচ্ছাকৃতভাবে হাইড করা হয়েছে (ব্যবহারকারীর অনুরোধে) —
                শুধু Admin পাসওয়ার্ড জানলেই যেন কেউ ভুলবশত/ইচ্ছাকৃতভাবে সব ডাটা মুছে দিতে
