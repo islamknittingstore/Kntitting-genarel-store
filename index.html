@@ -1544,10 +1544,11 @@ if('serviceWorker' in navigator){
       iglRawBackupToDrive(true);
     };
   }
+  var IGL_RAW_BACKUP_DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbwJXWDVFA9B3hbzm9lY_13_AuBYPTDeuIn19UO0tYUG5_Z77R6en15wmfzach-NsRp0Zg/exec';
   // ☁️ Raw Backup → Google Drive (আলাদা Apps Script, নতুন ফাইল যোগ হয় — পুরনো কখনো মোছে/বদলায় না)
   function iglRawDriveCfg() {
     var g = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
-    return { url: g('igl_raw_backup_url'), key: g('igl_raw_backup_key') };
+    return { url: g('igl_raw_backup_url') || IGL_RAW_BACKUP_DEFAULT_URL, key: g('igl_raw_backup_key') };
   }
   function iglRawBackupToDrive(manual) {
     var cfg = iglRawDriveCfg();
