@@ -21132,8 +21132,11 @@ function pkgGetTableData() {
     var slipIss = DB.issues.filter(function(r){
       return pkgNames.includes(r.item) && (!q || (r.slip||'').toLowerCase().includes(q) || r.item.toLowerCase().includes(q)) && (!dateFrom||r.date>=dateFrom) && (!dateTo||r.date<=dateTo);
     }).sort(function(a,b){ return a.date > b.date ? -1 : a.date < b.date ? 1 : b.id-a.id; });
+    var _sn = slipIss.filter(function(r){ return r.group === 'Packaging'; }), _so = slipIss.filter(function(r){ return r.group !== 'Packaging'; });
+    slipIss = _sn.concat(_so);
     var sTot = slipIss.reduce(function(s,r){return s+r.qty;},0);
     return {
+      splitAt: _sn.length,
       title: 'Packaging — Slip-wise Issue Report',
       subtitle: (q?'Filter: "'+q+'" | ':'')+dateInfo+' | Print Date: '+today,
       headers: ['SL','Date','Slip No.','Item','Department','Qty','Remarks','Employee'],
@@ -21216,6 +21219,16 @@ function pkgPrint() {
       html += '</tbody></table>';
     });
     html += '<div style="text-align:right;font-weight:700;font-size:9pt;margin-top:8px;border-top:1.5px solid #000;padding-top:4px;">সর্বমোট Issue: '+grandTot+pkgUnitTxt((data.rows||[]).map(function(r){return r[3];}))+'</div>';
+  } else if (_stnTab === 'slip' && data.splitAt !== undefined && data.splitAt > 0 && data.splitAt < data.rows.length) {
+    // নতুন Packaging Slip আর আগের Stationery-Slip এন্ট্রি আলাদা টেবিলে
+    [[0, data.splitAt, '📦 Packaging Slip (নতুন)'], [data.splitAt, data.rows.length, '🗂️ আগের Stationery Slip-এ দেওয়া (পুরনো)']].forEach(function(pt){
+      var rr = data.rows.slice(pt[0], pt[1]).map(function(r, i){ var c = r.slice(); c[0] = i + 1; return c; });
+      var tt = rr.reduce(function(s,r){return s+Number(r[5]||0);},0);
+      html += '<div class="dept-hdr"><span>'+pt[2]+'</span><span>মোট: '+tt+'</span></div>';
+      html += '<table><thead><tr>'+data.headers.map(function(h){return '<th>'+h+'</th>';}).join('')+'</tr></thead><tbody>';
+      rr.forEach(function(r){ html += '<tr>'+r.map(function(c){return '<td>'+c+'</td>';}).join('')+'</tr>'; });
+      html += '<tr class="total-row">'+data.headers.map(function(h,i){return '<td>'+(i===5?tt:i===1?'Total':'')+'</td>';}).join('')+'</tr></tbody></table>';
+    });
   } else if (_stnTab === 'chalan') {
     // Challan-wise grouped
     var chalMap = {};
@@ -23890,8 +23903,12 @@ function renderPackagingDashboard() {
     if (slipIss.length === 0) {
       html = '<p style="padding:14px;color:#888;">No slip records found</p>';
     } else {
-      var sTot = slipIss.reduce(function(s,r){return s+r.qty;},0);
       var _isAdminIss = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role === 'admin';
+      var _sortS = function(a,b){ return a.date > b.date ? -1 : a.date < b.date ? 1 : b.id-a.id; };
+      // 📦 নতুন Packaging Slip (group=Packaging) আর 🗂️ আগে Stationery Slip-এ দেওয়া পুরনো এন্ট্রি (group≠Packaging) আলাদা টেবিলে
+      var slipNew = slipIss.filter(function(r){ return r.group === 'Packaging'; }).sort(_sortS);
+      var slipOld = slipIss.filter(function(r){ return r.group !== 'Packaging'; }).sort(_sortS);
+      var sTot = slipIss.reduce(function(s,r){return s+r.qty;},0);
       html = '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 4px;">'
         +'<div style="font-size:12px;color:#922b21;font-weight:600;">Total '+slipIss.length+' records | Total Qty: <b>'+sTot+'</b></div>'
         +(_isAdminIss ? '<div style="display:flex;gap:6px;align-items:center;">'
@@ -23900,15 +23917,21 @@ function renderPackagingDashboard() {
         +'<button onclick="pkgBulkDelete(\'ISSUE\')" style="padding:4px 12px;background:#e74c3c;color:#fff;border:none;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer;">🗑️ চেক করা ডিলিট</button>'
         +'</div>' : '')
         +'</div>';
-      html += '<table><thead><tr>'
-        +(_isAdminIss ? '<th style="width:34px;"><input type="checkbox" id="pkg-chk-all-iss" onchange="pkgBulkSelectAll(\'iss\',this.checked)" title="সব সিলেক্ট"></th>' : '')
-        +'<th>SL</th><th>Date</th><th>Slip No.</th><th>Item</th><th>Department</th><th>Qty</th><th>Remarks</th><th>Employee</th><th class=\"pkg-act\">Action</th></tr></thead><tbody>';
-      html += slipIss.sort(function(a,b){ return a.date > b.date ? -1 : a.date < b.date ? 1 : b.id-a.id; }).map(function(r,i){
-        return '<tr>'+(_isAdminIss ? '<td style="text-align:center;"><input type="checkbox" class="pkg-chk-iss" data-id="'+r.id+'"></td>' : '')+'<td>'+(i+1)+'</td><td>'+fmtDate(r.date)+'</td><td><span class="slip-badge">'+(r.slip||'-')+'</span></td><td class=\"pkg-item\"><b>'+r.item+'</b></td><td>'+(r.machineId||'-')+'</td><td><b>'+r.qty+'</b></td><td>'+(r.remarks||'-')+'</td><td>'+(r.employeeName||'-')+'</td>'
-          +'<td class="pkg-act"><button onclick="pkgEditTx(\'ISSUE\',' +r.id+ ')" style="background:#1a5276;color:#fff;border:none;border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px;font-weight:700;" title="Edit">✏️</button><button onclick="pkgDeleteTx(\'ISSUE\',' +r.id+ ')" style="background:#e74c3c;color:#fff;border:none;border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px;font-weight:700;" title="Delete">🗑️</button></td></tr>';
-      }).join('');
-      html += '<tr style="background:#922b21;color:#fff;font-weight:700;">'+(_isAdminIss?'<td></td>':'')+'<td colspan="4" style="text-align:right;padding:7px 10px;">সর্বমোট</td><td style="padding:7px 10px;font-size:13px;">'+sTot+'</td><td colspan="3"></td></tr>';
-      html += '</tbody></table>';
+      var _slipTable = function(list, title, color, firstTbl) {
+        var tot = list.reduce(function(s,r){return s+r.qty;},0);
+        var h = '<div style="margin:10px 0 4px;padding:6px 10px;background:'+color+';color:#fff;font-weight:700;font-size:12px;border-radius:5px;display:flex;justify-content:space-between;"><span>'+title+'</span><span>'+list.length+' records | Qty: '+tot+'</span></div>';
+        h += '<table><thead><tr>'
+          +(_isAdminIss ? '<th style="width:34px;">'+(firstTbl ? '<input type="checkbox" id="pkg-chk-all-iss" onchange="pkgBulkSelectAll(\'iss\',this.checked)" title="সব সিলেক্ট">' : '')+'</th>' : '')
+          +'<th>SL</th><th>Date</th><th>Slip No.</th><th>Item</th><th>Department</th><th>Qty</th><th>Remarks</th><th>Employee</th><th class=\"pkg-act\">Action</th></tr></thead><tbody>';
+        h += list.map(function(r,i){
+          return '<tr>'+(_isAdminIss ? '<td style="text-align:center;"><input type="checkbox" class="pkg-chk-iss" data-id="'+r.id+'"></td>' : '')+'<td>'+(i+1)+'</td><td>'+fmtDate(r.date)+'</td><td><span class="slip-badge">'+(r.slip||'-')+'</span></td><td class=\"pkg-item\"><b>'+r.item+'</b></td><td>'+(r.machineId||'-')+'</td><td><b>'+r.qty+'</b></td><td>'+(r.remarks||'-')+'</td><td>'+(r.employeeName||'-')+'</td>'
+            +'<td class="pkg-act"><button onclick="pkgEditTx(\'ISSUE\',' +r.id+ ')" style="background:#1a5276;color:#fff;border:none;border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px;font-weight:700;" title="Edit">✏️</button><button onclick="pkgDeleteTx(\'ISSUE\',' +r.id+ ')" style="background:#e74c3c;color:#fff;border:none;border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px;font-weight:700;" title="Delete">🗑️</button></td></tr>';
+        }).join('');
+        h += '<tr style="background:'+color+';color:#fff;font-weight:700;">'+(_isAdminIss?'<td></td>':'')+'<td colspan="4" style="text-align:right;padding:7px 10px;">সর্বমোট</td><td style="padding:7px 10px;font-size:13px;">'+tot+'</td><td colspan="3"></td></tr>';
+        return h + '</tbody></table>';
+      };
+      if (slipNew.length) html += _slipTable(slipNew, '📦 Packaging Slip (নতুন, আলাদা Packaging সেকশন থেকে)', '#922b21', true);
+      if (slipOld.length) html += _slipTable(slipOld, '🗂️ আগের Stationery Slip-এ দেওয়া Packaging মালামাল (পুরনো)', '#6c3483', !slipNew.length);
     }
   }
 
