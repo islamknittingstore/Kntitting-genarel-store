@@ -1477,10 +1477,61 @@ if('serviceWorker' in navigator){
     var prefix = window.IGL_YEAR_PREFIX;
     var GLOBAL_PATHS = ['.info', 'igl_machprod_v2', 'igl_machine_rundate_v2', 'igl_machine_baseline_v2',
       'igl_mss_excluded_print', 'igl_set_replace_v2', 'nur_prod', 'igl_erp/settings', 'igl_erp/admin_personal'];
+    // ⚙️ settings: শেয়ার্ড সেটিং (সাপ্লায়ার/ইউজার/পারমিশন/পাসওয়ার্ড…) সব বছরে এক — কিন্তু বছর-ভিত্তিক সেটিং
+    // (Oil B/F, Oil Store, Extra Items/Txs, Needle Req/Version) প্রতি বছরের নিজস্ব; মূল বছরের সেটিং কখনো বদলায় না।
+    var YEAR_SET_KEYS = ['oilBF', 'oilStoreTransfers', 'oilStoreDeleted', 'oilStoreAdjust', 'extraItems', 'extraTxs', 'ndlReq', 'ndlVer'];
+    var _cl = function (o) { return (o === undefined || o === null) ? o : JSON.parse(JSON.stringify(o)); };
+    var _snapOf = function (v) { return { val: function () { return _cl(v); }, exists: function () { return v !== null && v !== undefined; }, key: null, forEach: function (cb) { if (v && typeof v === 'object') Object.keys(v).some(function (k) { return cb({ key: k, val: function () { return _cl(v[k]); } }) === true; }); } }; };
+    var _splitSettings = function (st) {
+      var sh = {}, yr = {};
+      Object.keys(st || {}).forEach(function (k) { (YEAR_SET_KEYS.indexOf(k) >= 0 ? yr : sh)[k] = st[k]; });
+      return { shared: sh, year: yr };
+    };
+    var _readSettings = async function () {
+      var g = (await _iglRootRef('igl_erp/settings').once('value')).val();
+      var yv = (await _iglRootRef(prefix + 'igl_erp/settings').once('value')).val();
+      var m = {};
+      Object.keys(g || {}).forEach(function (k) { if (YEAR_SET_KEYS.indexOf(k) < 0) m[k] = g[k]; });
+      Object.keys(yv || {}).forEach(function (k) { if (YEAR_SET_KEYS.indexOf(k) >= 0) m[k] = yv[k]; });
+      return Object.keys(m).length ? m : null;
+    };
+    var _writeSettings = async function (st, replace) {
+      var sp = _splitSettings(st);
+      if (Object.keys(sp.shared).length) await _iglRootRef('igl_erp/settings').update(sp.shared);   // শেয়ার্ড কী শুধু আপডেট — মোছে না
+      var yr = _iglRootRef(prefix + 'igl_erp/settings');
+      if (replace) await yr.set(Object.keys(sp.year).length ? sp.year : null); else if (Object.keys(sp.year).length) await yr.update(sp.year);
+    };
+    var settingsRef = function (q) {
+      var real = _iglRootRef(prefix + q);
+      var over = {};
+      if (q === 'igl_erp/settings') {
+        over.once = function (ev) { return (ev && ev !== 'value') ? real.once(ev) : _readSettings().then(_snapOf); };
+        over.set = function (v) { return _writeSettings(v, true); };
+        over.update = function (v) { return _writeSettings(v, false); };
+      } else {
+        over.once = function (ev) {
+          if (ev && ev !== 'value') return real.once(ev);
+          return real.once('value').then(async function (sn) {
+            var v = sn.val(); if (!v) return sn;
+            v = _cl(v); var st = await _readSettings(); if (st) v.settings = st; else delete v.settings;
+            return _snapOf(v);
+          });
+        };
+        var wr = function (replace) {
+          return function (obj) {
+            var rest = Object.assign({}, obj), st = rest.settings; delete rest.settings;
+            return Promise.resolve(replace ? real.set(rest) : real.update(rest)).then(function () { return st !== undefined ? _writeSettings(st, replace) : null; });
+          };
+        };
+        over.set = wr(true); over.update = wr(false);
+      }
+      return new Proxy(real, { get: function (t, k) { if (Object.prototype.hasOwnProperty.call(over, k)) return over[k]; var v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } });
+    };
     _fbDb.ref = function (p) {
       if (p === undefined || p === null) return _iglRootRef(prefix.slice(0, -1));
       if (typeof p !== 'string') return _iglRootRef(p);
       var q = p.replace(/^\/+/, '');
+      if (q === 'igl_erp' || q === 'igl_erp/settings') return settingsRef(q);
       for (var i = 0; i < GLOBAL_PATHS.length; i++) {
         if (q === GLOBAL_PATHS[i] || q.indexOf(GLOBAL_PATHS[i] + '/') === 0) return _iglRootRef(q);
       }
@@ -1505,6 +1556,111 @@ if('serviceWorker' in navigator){
   })();
 
   // ── 📅 Year Manager (Admin) + 💾 Raw Firebase Backup ──
+  // ══ 📘 বছর-শেষ: চলতি বছরের ক্লোজিং ব্যালেন্স → পরের বছরের B/F (Stationery / Packaging / General Store) ═══
+  // শুধু পড়ে (মূল বছরের ডেটায় কিছু বদলায় না)। লেখে শুধু y<বছর>/… এ — Admin কনফার্মের পরে।
+  var IGL_YE_KINDS = {
+    stn: { label: 'Stationery', path: 'igl_erp/stn/', items: function () { return DB.stnItems || []; }, own: function (r) { return r.group === 'Stationery'; }, lock: true },
+    pkg: { label: 'Packaging', path: 'igl_erp/pkg/', items: function () { return DB.pkgItems || []; }, own: function (r) { return r.group === 'Packaging'; } },
+    gs:  { label: 'General Store', path: 'igl_erp/db/', items: function () { return DB.items || []; }, own: function (r) { return r.group !== 'Stationery' && r.group !== 'Packaging'; } , oil: true }
+  };
+  function stnYearEndCompute(items, receives, issues, cutoff, own, skipGroup, anchors) {
+    var names = {}, rc = {}, is = {}, rows = [], warn = { orphans: {}, afterCutoff: 0, negative: [], dupNames: [], skipped: 0 };
+    (items || []).forEach(function (it) { if (names[it.name]) warn.dupNames.push(it.name); names[it.name] = true; });
+    own = own || function () { return true; };
+    function add(list, acc) {
+      (list || []).forEach(function (r) {
+        if (!r || !(own(r) || names[r.item])) return;
+        if (skipGroup && r.group === skipGroup) return;
+        if (r.date && r.date > cutoff) { warn.afterCutoff++; return; }
+        if (anchors && anchors[r.item] && anchors[r.item].date && (r.date || '') < anchors[r.item].date) return;   // Oil: anchor তারিখের আগের লেনদেন B/F-এ ধরা
+        if (!names[r.item]) { warn.orphans[r.item] = (warn.orphans[r.item] || 0) + 1; return; }
+        acc[r.item] = (acc[r.item] || 0) + (Number(r.qty) || 0);
+      });
+    }
+    add(receives, rc); add(issues, is);
+    (items || []).forEach(function (it) {
+      if (skipGroup && it.group === skipGroup) { warn.skipped++; return; }
+      var bf = (anchors && anchors[it.name]) ? (Number(anchors[it.name].qty) || 0) : (Number(it.bf) || 0), r = Math.round((rc[it.name] || 0) * 1000) / 1000, i = Math.round((is[it.name] || 0) * 1000) / 1000;
+      var close = Math.round((bf + r - i) * 1000) / 1000;
+      if (close < 0) warn.negative.push(it.name);
+      rows.push({ id: it.id, name: it.name, bf: bf, rcv: r, iss: i, close: close });
+    });
+    return { rows: rows, warn: warn };
+  }
+  function stnYearEndTool() { return iglYearEndTool('stn'); }
+  async function iglYearEndTool(kind) {
+    var K = IGL_YE_KINDS[kind];
+    var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
+    if (!K) return;
+    if (role !== 'admin') { toast('❌ শুধুমাত্র Admin', 'error'); return; }
+    if (window.IGL_ACTIVE_YEAR !== IGL_LEGACY_YEAR) { alert('এই টুল ' + IGL_LEGACY_YEAR + ' এর ডেটা খোলা অবস্থায় চালাতে হবে (Year Manager → ⬅️ মূল ' + IGL_LEGACY_YEAR + ' ডেটায় ফিরুন)।'); return; }
+    var fromY = IGL_LEGACY_YEAR, toY = fromY + 1, cutoff = fromY + '-12-31';
+    if (!window._fbInitialLoadDone && !confirm('⚠️ Firebase থেকে সম্পূর্ণ ডেটা লোড হয়নি। এখন চালালে হিসাব ভুল হতে পারে। তবুও চালাবেন?')) return;
+    var allItems = K.items();
+    var anchors = null;
+    if (K.oil) { try { anchors = JSON.parse(localStorage.getItem('igl_oil_bf') || '{}') || {}; } catch (e) { anchors = {}; } }
+    var res = stnYearEndCompute(allItems, DB.receives || [], DB.issues || [], cutoff, K.own, K.skipGroup, anchors);
+    var existing = null;
+    try { var snap = await window._iglRootRef('y' + toY + '/' + K.path + 'items').once('value'); existing = snap.val(); } catch (e) { alert(toY + ' এর বর্তমান অবস্থা পড়া যায়নি: ' + (e && e.message)); return; }
+    var exArr = existing ? (Array.isArray(existing) ? existing : Object.keys(existing).map(function (k) { return existing[k]; })) : [];
+    exArr = exArr.filter(Boolean);
+    var exById = {}; exArr.forEach(function (x) { exById[x.id] = x; });
+    var mode = exArr.length ? 'update' : 'create';
+    var diffs = res.rows.filter(function (r) { return mode === 'create' || !exById[r.id] || Number(exById[r.id].bf) !== r.close; });
+    var tot = res.rows.reduce(function (a, r) { a.bf += r.bf; a.r += r.rcv; a.i += r.iss; a.c += r.close; return a; }, { bf: 0, r: 0, i: 0, c: 0 });
+    var w = res.warn, wh = '';
+    if (w.afterCutoff) wh += '<div style="color:#b9770e;">⚠️ ' + w.afterCutoff + ' টি রেকর্ডের তারিখ ' + toY + ' বা পরের — ক্লোজিং হিসাবে ধরা হয়নি।</div>';
+    if (Object.keys(w.orphans).length) wh += '<div style="color:#c0392b;">⚠️ Item লিস্টে নেই এমন নামের রেকর্ড (হিসাবে ধরা হয়নি): ' + Object.keys(w.orphans).map(function (n) { return n + ' (' + w.orphans[n] + ')'; }).join(', ') + '</div>';
+    if (w.negative.length) wh += '<div style="color:#c0392b;">⚠️ ঋণাত্মক ক্লোজিং: ' + w.negative.join(', ') + '</div>';
+    if (w.dupNames.length) wh += '<div style="color:#c0392b;">⚠️ একই নামের একাধিক আইটেম (স্টক নামে হিসাব হয়, তাই দ্বিগুণ হতে পারে): ' + w.dupNames.join(', ') + '</div>';
+    if (anchors && Object.keys(anchors).length) wh += '<div style="color:#555;">ℹ️ Oil B/F-anchor ধরা হয়েছে: ' + Object.keys(anchors).join(', ') + ' (anchor তারিখ থেকে হিসাব)।</div>';
+    var tr = (mode === 'create' ? res.rows : diffs).map(function (r, i) {
+      var ex = exById[r.id];
+      return '<tr><td>' + (i + 1) + '</td><td>' + r.name + '</td><td style="text-align:right;">' + r.bf + '</td><td style="text-align:right;">' + r.rcv + '</td><td style="text-align:right;">' + r.iss + '</td><td style="text-align:right;font-weight:700;">' + r.close + '</td>'
+        + (mode === 'update' ? '<td style="text-align:right;color:#c0392b;">' + (ex ? ex.bf : 'নেই') + '</td>' : '') + '</tr>';
+    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:14px;color:#117a65;font-weight:700;">✅ কোনো পার্থক্য নেই — ' + toY + ' এর B/F ' + fromY + ' এর ক্লোজিংয়ের সাথে মিলে গেছে</td></tr>';
+    var ov = document.createElement('div');
+    ov.id = 'igl-ye-ov';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:2147483200;display:flex;align-items:center;justify-content:center;';
+    ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(780px,95vw);max-height:90vh;display:flex;flex-direction:column;">'
+      + '<div style="padding:14px 18px;border-bottom:1px solid #ddd;font-weight:800;color:#1a5276;font-size:15px;">📘 ' + K.label + ' বছর-শেষ — ' + fromY + ' ক্লোজিং → ' + toY + ' B/F ' + (mode === 'update' ? '(পুনঃহিসাব: শুধু পার্থক্য)' : '(প্রিভিউ)') + '</div>'
+      + '<div style="padding:10px 18px;font-size:12px;">' + wh + '<div style="margin-top:4px;color:#555;">মোট (সব আইটেম): B/F ' + tot.bf + ' + Receive ' + tot.r + ' − Issue ' + tot.i + ' = <b id="ye-total">' + tot.c + '</b>' + (mode === 'update' ? ' • পার্থক্য: ' + diffs.length + ' টি আইটেম' : '') + '</div></div>'
+      + '<div style="overflow:auto;padding:0 18px;flex:1;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead style="position:sticky;top:0;background:#1c2833;color:#fff;"><tr><th>#</th><th style="text-align:left;">Item</th><th>' + fromY + ' B/F</th><th>+Rcv</th><th>−Iss</th><th>' + toY + ' B/F হবে</th>' + (mode === 'update' ? '<th>' + toY + ' এ এখন</th>' : '') + '</tr></thead><tbody>' + tr + '</tbody></table></div>'
+      + '<div style="padding:12px 18px;border-top:1px solid #ddd;display:flex;gap:8px;justify-content:flex-end;"><button id="ye-cancel" style="padding:8px 16px;border:none;border-radius:6px;background:#eee;cursor:pointer;">বন্ধ</button>'
+      + (diffs.length ? '<button id="ye-go" style="padding:8px 16px;border:none;border-radius:6px;background:#117a65;color:#fff;font-weight:700;cursor:pointer;">' + (mode === 'create' ? '✅ ' + toY + ' এ B/F বসান' : '✅ পার্থক্যগুলো ঠিক করুন') + '</button>' : '') + '</div></div>';
+    document.body.appendChild(ov);
+    ov.querySelector('#ye-cancel').onclick = function () { document.body.removeChild(ov); };
+    var go = ov.querySelector('#ye-go');
+    if (go) go.onclick = async function () {
+      if (!confirm(mode === 'create' ? K.label + ': ' + toY + ' এর জন্য ' + res.rows.length + ' টি আইটেমের B/F বসানো হবে। ' + fromY + ' এর ডেটা অক্ষত থাকবে। চালিয়ে যাবেন?' : K.label + ': ' + diffs.length + ' টি আইটেমের ' + toY + ' B/F ঠিক করা হবে। চালিয়ে যাবেন?')) return;
+      go.disabled = true; go.textContent = '⏳ লিখছি...';
+      try {
+        var path = 'y' + toY + '/' + K.path;
+        var byId = {}; res.rows.forEach(function (r) { byId[r.id] = r.close; });
+        var clone = function (o) { return JSON.parse(JSON.stringify(o)); };
+        var out;
+        if (mode === 'create') {
+          out = clone(allItems).map(function (it) { if (byId[it.id] !== undefined) it.bf = byId[it.id]; return it; });
+        } else {
+          out = exArr.map(function (it) { var c = clone(it); if (byId[c.id] !== undefined) c.bf = byId[c.id]; return c; });
+          allItems.forEach(function (it) { if (!exById[it.id]) { var n = clone(it); if (byId[n.id] !== undefined) n.bf = byId[n.id]; out.push(n); } });
+        }
+        await window._iglRootRef(path + 'items').set(out);
+        if (K.lock) {
+          var lk = (await window._iglRootRef(path + 'bfLock').once('value')).val();
+          if (lk && lk.on && lk.vals) { out.forEach(function (it) { lk.vals[String(it.id)] = Number(it.bf) || 0; }); lk.at = Date.now(); await window._iglRootRef(path + 'bfLock').set(lk); }
+        }
+        await window._iglRootRef(path + 'carryMeta').set({ from: fromY, at: Date.now(), by: stnBfLockBy(), items: out.length, totalClosing: tot.c, mode: mode });
+        var back = (await window._iglRootRef(path + 'items').once('value')).val() || [];
+        var backArr = (Array.isArray(back) ? back : Object.keys(back).map(function (k) { return back[k]; })).filter(Boolean);
+        var sum = function (a) { return a.reduce(function (s, x) { return s + (Number(x.bf) || 0); }, 0); };
+        var ok = backArr.length === out.length && Math.abs(sum(backArr) - sum(out)) < 0.001;
+        document.body.removeChild(ov);
+        alert(ok ? '✅ ' + K.label + ': ' + toY + ' এ B/F বসেছে ও যাচাই হয়েছে (' + backArr.length + ' টি আইটেম).' + (K.lock ? '\n\nএখন ' + toY + ' খুলে Stationery দেখুন, ঠিক থাকলে B/F Update থেকে 🔒 লক করুন।' : '') : '⚠️ লেখা হয়েছে কিন্তু যাচাইয়ে মিলেনি — আবার চালিয়ে দেখুন।');
+      } catch (e) { go.disabled = false; go.textContent = 'আবার চেষ্টা'; alert('❌ ব্যর্থ: ' + (e && e.message)); }
+    };
+  }
+
   function iglYearManager() {
     var role = window.IGL_CURRENT_USER && window.IGL_CURRENT_USER.role;
     if (role !== 'admin') { try { toast('❌ শুধুমাত্র Admin', 'error'); } catch (e) {} return; }
@@ -1514,7 +1670,7 @@ if('serviceWorker' in navigator){
     ov.innerHTML = '<div style="background:#fff;border-radius:12px;padding:22px 24px;width:min(440px,92vw);font-size:13px;line-height:1.6;">'
       + '<div style="font-size:16px;font-weight:800;color:#1a5276;margin-bottom:8px;">📅 Year Manager</div>'
       + '<div style="background:#eaf4fb;border-radius:8px;padding:8px 12px;margin-bottom:10px;">এখন খোলা: <b>' + cur + '</b>' + (cur === legacy ? ' (মূল/চলতি ডেটা)' : ' (আলাদা বছরের ডেটা — মূল ' + legacy + ' ডেটা অক্ষত)') + '</div>'
-      + '<div style="color:#666;font-size:12px;margin-bottom:10px;">অন্য বছর খুললে সেটা আলাদা ফোল্ডারে (y&lt;বছর&gt;) চলে — ' + legacy + ' এর ডেটা ছোঁয়া হয় না। নতুন বছর শুরুতে ফাঁকা থাকে; B/F বসানোর "বছর-শেষ টুল" আলাদা ধাপে আসছে।</div>'
+      + '<div style="color:#666;font-size:12px;margin-bottom:10px;">অন্য বছর খুললে সেটা আলাদা ফোল্ডারে (y&lt;বছর&gt;) চলে — ' + legacy + ' এর ডেটা ছোঁয়া হয় না। নতুন বছর শুরুতে ফাঁকা থাকে; নিচের 📘 বোতামে ক্লোজিং ব্যালেন্স থেকে নতুন বছরের B/F বসে (আগে প্রিভিউ, Admin কনফার্মের পর)।</div>'
       + '<div style="display:flex;gap:8px;margin-bottom:10px;"><input id="igl-ym-year" type="number" min="' + legacy + '" max="2100" value="' + (cur === legacy ? legacy + 1 : cur) + '" style="flex:1;padding:7px;border:1px solid #ccc;border-radius:6px;">'
       + '<button id="igl-ym-open" style="background:#117a65;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer;">খুলুন</button></div>'
       + (cur !== legacy ? '<button id="igl-ym-back" style="width:100%;background:#2e86c1;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">⬅️ মূল ' + legacy + ' ডেটায় ফিরুন</button>' : '')
@@ -1524,6 +1680,7 @@ if('serviceWorker' in navigator){
       + '<div style="display:flex;gap:6px;"><button id="igl-ym-save" style="flex:1;background:#2e86c1;color:#fff;border:none;border-radius:6px;padding:7px;font-weight:700;cursor:pointer;">সেভ</button>'
       + '<button id="igl-ym-send" style="flex:1;background:#117a65;color:#fff;border:none;border-radius:6px;padding:7px;font-weight:700;cursor:pointer;">এখনই Drive-এ পাঠান</button></div>'
       + '<div style="font-size:11px;color:#666;margin-top:6px;">শেষ সফল: ' + ((function(){ try { return localStorage.getItem('igl_raw_backup_last') || 'এখনো নেই'; } catch (e) { return 'এখনো নেই'; } })()) + '</div></div>'
+      + (cur === legacy ? '<div style="border:1px solid #d5f5e3;border-radius:8px;padding:10px;margin-bottom:10px;background:#f4fbf7;"><div style="font-weight:700;color:#1a5276;margin-bottom:6px;">📘 বছর-শেষ: ' + legacy + ' ক্লোজিং → ' + (legacy + 1) + ' B/F</div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="igl-ye-btn" data-k="stn" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">Stationery</button><button class="igl-ye-btn" data-k="pkg" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">Packaging</button><button class="igl-ye-btn" data-k="gs" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">General Store</button></div><div style="font-size:11px;color:#666;margin-top:6px;">আগে প্রিভিউ দেখায়; Admin কনফার্ম না করলে কিছু লেখে না। Needle আলাদা ধাপে।</div></div>' : '')
       + '<button id="igl-ym-raw" style="width:100%;background:#b9770e;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">💾 Raw Firebase Backup (সব বছর, পুরো ডেটাবেস)</button>'
       + '<button id="igl-ym-close" style="width:100%;background:#eee;border:none;border-radius:6px;padding:8px;cursor:pointer;">বন্ধ করুন</button></div>';
     document.body.appendChild(ov);
@@ -1536,6 +1693,7 @@ if('serviceWorker' in navigator){
     var bk = ov.querySelector('#igl-ym-back'); if (bk) bk.onclick = function () { go(legacy); };
     ov.querySelector('#igl-ym-close').onclick = function () { document.body.removeChild(ov); };
     ov.querySelector('#igl-ym-raw').onclick = iglRawFirebaseBackup;
+    Array.prototype.forEach.call(ov.querySelectorAll('.igl-ye-btn'), function (bt) { bt.onclick = function () { iglYearEndTool(bt.getAttribute('data-k')); }; });
     ov.querySelector('#igl-ym-save').onclick = function () {
       try { localStorage.setItem('igl_raw_backup_url', ov.querySelector('#igl-ym-url').value.trim()); localStorage.setItem('igl_raw_backup_key', ov.querySelector('#igl-ym-key').value.trim()); toast('✅ Drive সেটিং সেভ হয়েছে', 'success'); } catch (e) {}
     };
@@ -3180,6 +3338,18 @@ if('serviceWorker' in navigator){
       if (!opts.force && removed.length > 10 && (removed.length > 0.05 * total || _recentRem > 10)) { blocked = { k: k, n: removed.length, total: total }; }
       removedBy[k] = removed;
     });
+    // 📱 মোবাইল/ট্যাবলেট: বেশি-মোছার প্রশ্ন না করে নিরাপদে বাদ — ক্লাউডের কিছু মোছা হয় না, বরং ক্লাউড থেকে নতুন ডেটা মিলিয়ে নেওয়া হয়
+    // (মোবাইল সাধারণত পুরনো থাকে; মোছার কাজ পিসি থেকেই করা হয়)
+    if (blocked && !opts.force && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (window.matchMedia && matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 900))) {
+      var _bk = blocked.k, _bn = blocked.n;
+      Object.keys(removedBy).forEach(function(k2){ if (removedBy[k2].length > 10) removedBy[k2] = []; }); blocked = null;
+      console.warn('[v3] মোবাইলে ' + _bn + ' টি মোছার প্রস্তাব বাতিল (ক্লাউড অক্ষত) — ক্লাউড থেকে মিলিয়ে নেওয়া হচ্ছে');
+      if (!V3._mobSkipAt || Date.now() - V3._mobSkipAt > 600000) {
+        V3._mobSkipAt = Date.now();
+        say('ℹ️ এই মোবাইলের ডেটা পুরনো ছিল — ক্লাউড থেকে নতুন করে মিলিয়ে নেওয়া হচ্ছে (কিছু মোছা হয়নি)', 'info');
+        setTimeout(function(){ try { reconcile(autoKinds()); } catch(e){} }, 800);
+      }
+    }
     if (blocked) {
       var okForce = false;
       if (isAdmin() && Date.now() - (V3._askedAt || 0) > 300000) {
