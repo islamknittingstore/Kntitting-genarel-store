@@ -14712,9 +14712,22 @@ function stnReqRcvPool(year, month) {
   // রিছিভ পরের মাসে হলেও ওই রিকোজিশনের হিসাবে ধরার জন্য তারিখ মাসের শুরুতে ধরা হলো (শুধু রিপোর্টের হিসাবে; আসল রেকর্ড বদলায় না)
   return base.filter(function(r){ return key && stnRqrBelongs(r, key); }).map(function(r){ return Object.assign({}, r, { date: mFrom }); });
 }
-function stnRqrRcvQty(key, name) {
-  return (DB.receives || []).filter(function(r){ return stnRqrBelongs(r, key) && r.item === name; })
-    .reduce(function(s, r){ return s + (Number(r.qty) || 0); }, 0);
+// ⚡ একবারে সব Requisition-এর (key → আইটেম → রিসিভ qty) ইনডেক্স — আগে প্রতিটি আইটেমের জন্য সব রিসিভ বারবার স্ক্যান হতো (পেজ ঝুলে যেত)
+function stnRqrBuildIdx() {
+  var reqs = DB.stnRequisitions || {}, keys = Object.keys(reqs), idx = {}, byYM = {};
+  keys.forEach(function(k){ idx[k] = {}; var q = reqs[k]; if (q) { var ym = Number(q.year) + '-' + Number(q.month); (byYM[ym] = byYM[ym] || []).push(k); } });
+  (DB.receives || []).forEach(function(r){
+    if (!r || r.group !== 'Stationery') return;
+    var q = Number(r.qty) || 0, tg = [];
+    if (r.reqKey) { tg = [r.reqKey]; }
+    else if (stnRqrIsAkter(r)) { var c = stnRqrChalanMonth(r.chalan); if (c) tg = byYM[c.y + '-' + c.m] || []; }
+    tg.forEach(function(k){ var o = idx[k] || (idx[k] = {}); o[r.item] = (o[r.item] || 0) + q; });
+  });
+  return idx;
+}
+function stnRqrRcvQty(key, name, idx) {
+  idx = idx || stnRqrBuildIdx();
+  return (idx[key] && idx[key][name]) || 0;
 }
 function stnRqrEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function stnRqrClose() { var m = document.getElementById('stn-rqr-modal'); if (m) m.remove(); }
@@ -14735,9 +14748,10 @@ function stnRqrOpen() {
   var keys = Object.keys(reqs).filter(function(k){ return reqs[k] && reqs[k].items && reqs[k].items.length; })
     .sort(function(a, b){ return (reqs[b].year * 100 + reqs[b].month) - (reqs[a].year * 100 + reqs[a].month); });
   if (!keys.length) { toast('⚠️ কোনো সেভ করা Requisition নেই', 'warning'); return; }
+  var _ix = stnRqrBuildIdx();
   var rows = keys.map(function(k){
     var r = reqs[k], tReq = 0, tRcv = 0;
-    r.items.forEach(function(it){ tReq += Number(it.qty) || 0; tRcv += Math.min(stnRqrRcvQty(k, it.name), Number(it.qty) || 0); });
+    r.items.forEach(function(it){ tReq += Number(it.qty) || 0; tRcv += Math.min(stnRqrRcvQty(k, it.name, _ix), Number(it.qty) || 0); });
     var pct = tReq ? Math.round(tRcv * 100 / tReq) : 0;
     return '<tr onclick="stnRqrOpenMonth(\'' + k + '\')" style="cursor:pointer;border-bottom:1px solid #e8edf2;" onmouseover="this.style.background=\'#eafaf1\'" onmouseout="this.style.background=\'\'">'
       + '<td style="padding:10px 14px;font-weight:700;font-size:14px;">📅 ' + STN_MONFULL[r.month] + ' ' + r.year + (r.title ? '<div style="font-size:11px;color:#777;font-weight:400;">' + stnRqrEsc(r.title) + '</div>' : '') + '</td>'
@@ -14754,8 +14768,9 @@ function stnRqrOpen() {
 function stnRqrOpenMonth(key) {
   var req = (DB.stnRequisitions || {})[key];
   if (!req) return;
+  var _ix = stnRqrBuildIdx();
   var rows = req.items.map(function(it, i){
-    var rq = Number(it.qty) || 0, rc = stnRqrRcvQty(key, it.name), pend = rq - rc;
+    var rq = Number(it.qty) || 0, rc = stnRqrRcvQty(key, it.name, _ix), pend = rq - rc;
     var st = pend <= 0 ? '<span style="background:#d5f5e3;color:#1a6b3a;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700;">✔ Complete</span>'
                        : '<b style="color:#c0392b;">' + pend + '</b>';
     return '<tr onclick="stnRqrPick(\'' + key + '\',' + i + ')" style="cursor:pointer;border-bottom:1px solid #e8edf2;' + (pend <= 0 ? 'background:#f3fbf6;' : '') + '" onmouseover="this.style.filter=\'brightness(.95)\'" onmouseout="this.style.filter=\'\'">'
@@ -14764,14 +14779,25 @@ function stnRqrOpenMonth(key) {
       + '<td style="padding:7px 10px;text-align:center;">' + rq + ' <span style="color:#888;font-size:11px;">' + stnRqrEsc(it.unit || '') + '</span></td>'
       + '<td style="padding:7px 10px;text-align:center;color:#1a6b3a;font-weight:700;">' + rc + '</td>'
       + '<td style="padding:7px 10px;text-align:center;">' + st + '</td>'
-      + '<td style="padding:7px 10px;text-align:center;"><span style="background:#1a6b3a;color:#fff;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;">📥 Receive</span></td></tr>';
+      + '<td style="padding:5px 8px;text-align:center;"><input type="number" id="rqr-q-' + i + '" min="0" step="any" placeholder="' + (pend > 0 ? pend : '') + '" onclick="event.stopPropagation()" onkeydown="if(event.key===\'Enter\'){event.stopPropagation();stnRqrQuick(\'' + key + '\',' + i + ');}" style="width:72px;padding:4px 6px;border:1px solid #1a6b3a;border-radius:5px;text-align:center;font-weight:700;font-size:13px;"></td>'
+      + '<td style="padding:7px 10px;text-align:center;"><button onclick="event.stopPropagation();stnRqrQuick(\'' + key + '\',' + i + ')" style="background:#1a6b3a;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;">📥 Receive</button></td></tr>';
   }).join('');
   var head = '<div style="padding:10px 16px;background:#eef7f2;border-bottom:1px solid #c3e3d1;display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;">'
     + '<button onclick="stnRqrOpen()" style="background:#fff;border:1px solid #1a6b3a;color:#1a6b3a;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:700;">← মাস তালিকা</button>'
     + '<b>' + STN_MONFULL[req.month] + ' ' + req.year + '</b><span>🏪 ' + stnRqrEsc((req.supplier && req.supplier !== 'আক্তার স্টোর') ? req.supplier : 'Akter Store(Accessories Store)') + '</span><span>🧾 ' + stnRqrEsc(req.chalan || stnReqDefaultChalan(req.year, req.month)) + '</span></div>';
   stnRqrShell('📋 Requisition Receive — আইটেম বাছুন',
     head + '<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr style="background:#f0f3f7;color:#555;font-size:12px;">'
-    + '<th style="padding:8px;">#</th><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;">Req Qty</th><th style="padding:8px;">Received</th><th style="padding:8px;">Pending</th><th style="padding:8px;"></th></tr></thead><tbody>' + rows + '</tbody></table>');
+    + '<th style="padding:8px;">#</th><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;">Req Qty</th><th style="padding:8px;">Received</th><th style="padding:8px;">Pending</th><th style="padding:8px;">Qty</th><th style="padding:8px;"></th></tr></thead><tbody>' + rows + '</tbody></table>');
+}
+// ⚡ সারির Qty ঘরে সংখ্যা দিয়ে Receive চাপলে সরাসরি রিসিভ সেভ হয় (Requisition-এর সাথে লিংকসহ); Qty খালি থাকলে আগের মতো ফর্ম খোলে
+function stnRqrQuick(key, idx) {
+  var inp = document.getElementById('rqr-q-' + idx), qv = inp ? String(inp.value).trim() : '';
+  stnRqrPick(key, idx);
+  if (qv === '') return;
+  var n = Number(qv);
+  if (isNaN(n) || n <= 0) { toast('সঠিক পরিমাণ দিন!', 'warning'); return; }
+  var q = document.getElementById('stn-r-qty'); if (q) q.value = String(n);
+  stnSaveReceive();
 }
 function stnRqrPick(key, idx) {
   var req = (DB.stnRequisitions || {})[key], it = req && req.items[idx];
