@@ -1682,6 +1682,7 @@ if('serviceWorker' in navigator){
       + '<div style="font-size:11px;color:#666;margin-top:6px;">শেষ সফল: ' + ((function(){ try { return localStorage.getItem('igl_raw_backup_last') || 'এখনো নেই'; } catch (e) { return 'এখনো নেই'; } })()) + '</div></div>'
       + (cur === legacy ? '<div style="border:1px solid #d5f5e3;border-radius:8px;padding:10px;margin-bottom:10px;background:#f4fbf7;"><div style="font-weight:700;color:#1a5276;margin-bottom:6px;">📘 বছর-শেষ: ' + legacy + ' ক্লোজিং → ' + (legacy + 1) + ' B/F</div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="igl-ye-btn" data-k="stn" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">Stationery</button><button class="igl-ye-btn" data-k="pkg" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">Packaging</button><button class="igl-ye-btn" data-k="gs" style="flex:1;background:#1a5276;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;">General Store</button></div><div style="font-size:11px;color:#666;margin-top:6px;">আগে প্রিভিউ দেখায়; Admin কনফার্ম না করলে কিছু লেখে না। Needle আলাদা ধাপে।</div></div>' : '')
       + '<button id="igl-ym-raw" style="width:100%;background:#b9770e;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">💾 Raw Firebase Backup (সব বছর, পুরো ডেটাবেস)</button>'
+      + '<button id="igl-ym-leg" style="width:100%;background:#6c3483;color:#fff;border:none;border-radius:6px;padding:8px;font-weight:700;cursor:pointer;margin-bottom:10px;">🧹 পুরনো কপি হালনাগাদ (এডিট/রিপেয়ার উল্টে যাওয়া ঠেকাতে)</button>'
       + '<button id="igl-ym-close" style="width:100%;background:#eee;border:none;border-radius:6px;padding:8px;cursor:pointer;">বন্ধ করুন</button></div>';
     document.body.appendChild(ov);
     function go(y) { try { localStorage.setItem('igl_active_year', String(y)); } catch (e) {} location.href = location.pathname + '?y=' + y; }
@@ -1693,6 +1694,7 @@ if('serviceWorker' in navigator){
     var bk = ov.querySelector('#igl-ym-back'); if (bk) bk.onclick = function () { go(legacy); };
     ov.querySelector('#igl-ym-close').onclick = function () { document.body.removeChild(ov); };
     ov.querySelector('#igl-ym-raw').onclick = iglRawFirebaseBackup;
+    ov.querySelector('#igl-ym-leg').onclick = function () { if (window.IGLV3 && window.IGLV3.syncLegacy) window.IGLV3.syncLegacy(); else alert('v3 পাওয়া যায়নি।'); };
     Array.prototype.forEach.call(ov.querySelectorAll('.igl-ye-btn'), function (bt) { bt.onclick = function () { iglYearEndTool(bt.getAttribute('data-k')); }; });
     ov.querySelector('#igl-ym-save').onclick = function () {
       try { localStorage.setItem('igl_raw_backup_url', ov.querySelector('#igl-ym-url').value.trim()); localStorage.setItem('igl_raw_backup_key', ov.querySelector('#igl-ym-key').value.trim()); toast('✅ Drive সেটিং সেভ হয়েছে', 'success'); } catch (e) {}
@@ -2292,11 +2294,26 @@ if('serviceWorker' in navigator){
     }
     if(_fbPaused){ fbStatus('idle','⏸️ Firebase বন্ধ'); return; }
     fbStatus('saving', 'Loading...');
+    // 🛡️ পুরনো (legacy) পূর্ণ-লোড: v3-তে সরে যাওয়া Store/Needle রেকর্ডের পুরনো কপি (igl_erp/db/receives|issues, ndb/needles, ndlRcv) মাইগ্রেশনের দিনেই জমে আছে —
+    // তাতে এডিট/রিপেয়ারের আগের নাম-পরিমাণ থেকে গেছে। v3 শুরু হতে দেরি হলে (৯ সেকেন্ডের বেশি/ধীর নেট) এই ফলব্যাকে সেই পুরনো কপি
+    // মেমরিতে ঢুকে পরে ক্লাউডে ফিরে যেত (রিপেয়ার/এডিট উল্টে যাওয়ার কারণ)। তাই v3 মাইগ্রেটেড থাকলে ফলব্যাকে ওই অংশ বাদ দেওয়া হয়।
+    var _legacyFullRead = function(){
+      return Promise.all([ _fbDb.ref('igl_erp').once('value'), _fbDb.ref('igl_v3/meta').once('value').catch(function(){ return null; }) ]).then(function(a){
+        var snap = a[0], meta = a[1] && a[1].val && a[1].val();
+        if (!meta || !snap) return snap;
+        var d = snap.val(); if (!d) return snap;
+        var cl = JSON.parse(JSON.stringify(d)), cut = [];
+        if (meta.gs && meta.gs.enabled && cl.db) { if (cl.db.receives) { delete cl.db.receives; cut.push('rcv'); } if (cl.db.issues) { delete cl.db.issues; cut.push('iss'); } }
+        if (meta.ndl && meta.ndl.enabled) { if (cl.ndb && cl.ndb.needles) { delete cl.ndb.needles; cut.push('ndl'); } if (cl.ndlRcv) { delete cl.ndlRcv; cut.push('ndlRcv'); } }
+        if (cut.length) console.warn('[v3] ফলব্যাক লোডে পুরনো কপি বাদ দেওয়া হয়েছে:', cut.join(','));
+        return { exists: function(){ return true; }, val: function(){ return cl; }, key: snap.key, child: function(p){ return snap.child(p); } };
+      });
+    };
     var _loadSnapP = window.IGLV3
       ? Promise.race([ window.IGLV3.init(), new Promise(function(r){ setTimeout(r, 9000); }) ]).then(function(){
-          return window.IGLV3.enabled ? window.IGLV3.readCore() : _fbDb.ref('igl_erp').once('value');
+          return window.IGLV3.enabled ? window.IGLV3.readCore() : _legacyFullRead();
         })
-      : _fbDb.ref('igl_erp').once('value');
+      : _legacyFullRead();
     _loadSnapP.then(function(snapshot){
       if(!snapshot.exists()){ window._fbInitialLoadDone = true; fbStatus('connected', '🔗 Connected (No data)'); return; }
       var data = snapshot.val();
@@ -3114,6 +3131,27 @@ if('serviceWorker' in navigator){
     }).catch(function(e){ console.warn('v3 reconcile', e); return null; }).then(function(r){ _rcBusy = false; return r; });
   }
   V3.reconcile = reconcile;
+  // 🧹 পুরনো (legacy) কপি হালনাগাদ (Admin): igl_erp/db/receives|issues, ndb/needles, ndlRcv-এর মাইগ্রেশন-দিনের পুরনো কপি মুছে বর্তমান ডেটা বসানো —
+  // যাতে কোনো পথে পুরনো কপি পড়া হলেও এডিট/রিপেয়ার উল্টে না যায়। v3 ডেটা বা ts কিছুই বদলায় না।
+  V3.syncLegacy = async function(){
+    if (!V3.enabled || !V3.ready) { alert('v3 প্রস্তুত নয়।'); return; }
+    if (!window.IGL_CURRENT_USER || window.IGL_CURRENT_USER.role !== 'admin') { alert('শুধুমাত্র Admin।'); return; }
+    var ks = act(), sums = [];
+    ks.forEach(function(k){ sums.push(KLABEL[k] + ': ' + KIND[k].get().length + 'টি'); });
+    if (!confirm('🧹 পুরনো কপি হালনাগাদ\n\nএই ডিভাইসের বর্তমান ডেটা (সার্ভারের সাথে মিলানো) দিয়ে পুরনো কপি বদলানো হবে:\n' + sums.join('\n') + '\n\nচলতি ডেটা (v3) অক্ষত থাকবে। আগে Raw Firebase Backup নিয়ে রাখা ভালো। চালিয়ে যাবেন?')) return;
+    var rep = await reconcile(ks);   // আগে সার্ভারের সাথে মিলিয়ে নেওয়া
+    try {
+      for (var i = 0; i < ks.length; i++) {
+        var k = ks[i], arr = KIND[k].get().slice().sort(function(a, b){ return Number(a.id) - Number(b.id); });
+        if (!arr.length) continue;
+        await db().ref(SRC[k]).set(arr);
+        var back = (await db().ref(SRC[k]).once('value')).val() || [];
+        var bl = Array.isArray(back) ? back.length : Object.keys(back).length;
+        if (bl !== arr.length) throw new Error(KLABEL[k] + ': লেখা ' + arr.length + ', ফেরত পড়া ' + bl);
+      }
+      alert('✅ পুরনো কপি হালনাগাদ হয়েছে ও যাচাই হয়েছে।\n' + sums.join('\n'));
+    } catch (e) { alert('❌ ব্যর্থ: ' + (e && e.message)); }
+  };
 
   var KLABEL = { ndl: 'Needle Issue', ndlRcv: 'Needle Receive', rcv: 'Store Receive', iss: 'Store Issue' };
   // হাতে চাপার বাটন: সব সক্রিয় ধরনের চলতি ও আগের মাস সার্ভারের সাথে মিলিয়ে ঠিক করে ও রিপোর্ট দেয়
